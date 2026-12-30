@@ -1,5 +1,7 @@
 //! Finds one function in a Rust file and reads its signature.
 
+use std::ops::Range;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ty {
     I8,
@@ -160,8 +162,21 @@ impl Function {
 
 /// Blanks comments and string/char contents, keeping every byte offset.
 pub fn mask(src: &str) -> Vec<u8> {
+    let mut out = src.as_bytes().to_vec();
+    for span in opaque(src) {
+        for b in &mut out[span] {
+            if *b != b'\n' {
+                *b = b' ';
+            }
+        }
+    }
+    out
+}
+
+/// Where the comments, strings and char literals are, without the `b` or `c` before a quote.
+fn opaque(src: &str) -> Vec<Range<usize>> {
     let s = src.as_bytes();
-    let mut out = s.to_vec();
+    let mut out = Vec::new();
     let ident = |c: u8| c == b'_' || c.is_ascii_alphanumeric();
     let mut i = 0;
     while i < s.len() {
@@ -227,12 +242,143 @@ pub fn mask(src: &str) -> Vec<u8> {
             i += 1;
             continue;
         }
-        for b in &mut out[start..i.min(s.len())] {
-            if *b != b'\n' {
-                *b = b' ';
+        out.push(start..i.min(s.len()));
+    }
+    out
+}
+
+/// What a function compares its input with: the literals in its text.
+#[derive(Debug, Default, PartialEq)]
+pub struct Literals {
+    /// Strings and chars, as the bytes they stand for.
+    pub words: Vec<Vec<u8>>,
+    /// Numbers, and the code points of chars, as an integer (0 for a fraction) and as a float.
+    pub numbers: Vec<(u64, f64)>,
+}
+
+pub fn literals(src: &str) -> Literals {
+    let mut out = Literals::default();
+    for span in opaque(src) {
+        let literal = &src[span];
+        if literal.starts_with('/') {
+            continue;
+        }
+        let word = match literal.strip_prefix('r') {
+            Some(raw) => {
+                let quote = raw.bytes().take_while(|&c| c == b'#').count() + 1;
+                raw.as_bytes()[quote..raw.len() - quote].into()
             }
+            None => unescape(&literal[1..literal.len() - 1]),
+        };
+        if literal.starts_with('\'') {
+            let code = match (std::str::from_utf8(&word), word.first()) {
+                (Ok(c), _) => c.chars().next().map(u32::from),
+                (Err(_), byte) => byte.map(|&b| b.into()),
+            };
+            let code = code.unwrap_or(0);
+            out.numbers.push((code.into(), code.into()));
+        }
+        if !word.is_empty() && !out.words.contains(&word) {
+            out.words.push(word);
         }
     }
+    let masked = mask(src);
+    let mut from = 0;
+    for (start, token) in tokens(&masked) {
+        if start < from || !token[0].is_ascii_digit() {
+            continue;
+        }
+        let word_end = |mut at: usize| {
+            while masked
+                .get(at)
+                .is_some_and(|&c| c == b'_' || c.is_ascii_alphanumeric())
+            {
+                at += 1;
+            }
+            at
+        };
+        let radix = matches!(token.get(1), Some(b'x' | b'o' | b'b'));
+        let mut end = start + token.len();
+        if !radix {
+            let digit = |at: usize| masked.get(at).is_some_and(u8::is_ascii_digit);
+            if masked.get(end) == Some(&b'.') && digit(end + 1) {
+                end = word_end(end + 1);
+            }
+            if matches!(masked[end - 1], b'e' | b'E')
+                && matches!(masked.get(end), Some(b'+' | b'-'))
+            {
+                end = word_end(end + 1);
+            }
+        }
+        from = end;
+        if let Some(n) = number(&src[start..end])
+            && !out.numbers.contains(&n)
+        {
+            out.numbers.push(n);
+        }
+    }
+    out
+}
+
+fn number(literal: &str) -> Option<(u64, f64)> {
+    let plain = literal.replace('_', "");
+    let radix = match plain.get(..2) {
+        Some("0x") => 16,
+        Some("0o") => 8,
+        Some("0b") => 2,
+        _ => 10,
+    };
+    // `0x1f32` is a number, not `0x1` with a type.
+    let digits = Ty::ALL
+        .iter()
+        .filter(|t| radix == 10 || !t.is_float())
+        .find_map(|t| plain.strip_suffix(t.rust()))
+        .unwrap_or(&plain);
+    if radix != 10 {
+        let n = u64::from_str_radix(&digits[2..], radix).ok()?;
+        return Some((n, n as f64));
+    }
+    let n = digits.parse().ok()?;
+    Some((digits.parse().unwrap_or(0), n))
+}
+
+/// The bytes that the inside of a quoted literal stands for.
+fn unescape(inside: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(inside.len());
+    let mut rest = inside;
+    while let Some(at) = rest.find('\\') {
+        out.extend_from_slice(&rest.as_bytes()[..at]);
+        rest = &rest[at + 1..];
+        let Some(kind) = rest.chars().next() else {
+            break;
+        };
+        rest = &rest[kind.len_utf8()..];
+        match kind {
+            'n' => out.push(b'\n'),
+            'r' => out.push(b'\r'),
+            't' => out.push(b'\t'),
+            '0' => out.push(0),
+            'x' => {
+                if let Some((hex, tail)) = rest.split_at_checked(2) {
+                    out.extend(u8::from_str_radix(hex, 16).ok());
+                    rest = tail;
+                }
+            }
+            'u' => {
+                if let Some((hex, tail)) = rest[1..].split_once('}') {
+                    let code = u32::from_str_radix(&hex.replace('_', ""), 16).ok();
+                    if let Some(c) = code.and_then(char::from_u32) {
+                        out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+                    }
+                    rest = tail;
+                }
+            }
+            // A backslash at the end of a line joins it with the next one.
+            '\n' | '\r' => rest = rest.trim_start(),
+            c => out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes()),
+        }
+    }
+    out.extend_from_slice(rest.as_bytes());
     out
 }
 
@@ -946,6 +1092,45 @@ mod tests {
         assert!(f.params[0].slice && f.params[0].ty == Ty::I16);
         assert_eq!((f.params[1].ty, f.ret.ty), (Ty::Usize, Ty::U64));
         assert!(f.text.starts_with("fn pick(") && f.text.ends_with("0\n            }"));
+    }
+
+    #[test]
+    fn literals_are_read_as_rust_reads_them() {
+        let src = r####"
+            // "comment" 77
+            const A: &str = "-ng\u{e0}y\n\x41\"";
+            fn f<'a>(s: &'a str, t: (u8, u8)) -> u32 {
+                s.contains(r#"\d "q""#); b"\xff"; "";  '\''; b'-'; "one \
+                    line";
+                1_000u32 + 0x1f32 + 0b101u8 + t.1; 1.5e-3_f64; 2.0; 0..16
+            }
+        "####;
+        let l = literals(src);
+        let words: Vec<&[u8]> = l.words.iter().map(Vec::as_slice).collect();
+        assert_eq!(
+            words,
+            [
+                "-ngày\nA\"".as_bytes(),
+                b"\\d \"q\"",
+                b"\xff",
+                b"'",
+                b"-",
+                b"one line"
+            ]
+        );
+        let numbers = [
+            (39, 39.0),
+            (45, 45.0),
+            (1000, 1000.0),
+            (0x1f32, 7986.0),
+            (5, 5.0),
+            (1, 1.0),
+            (0, 0.0015),
+            (0, 2.0),
+            (0, 0.0),
+            (16, 16.0),
+        ];
+        assert_eq!(l.numbers, numbers);
     }
 
     #[test]

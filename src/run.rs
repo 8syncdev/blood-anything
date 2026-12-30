@@ -9,7 +9,7 @@ use std::time::Duration;
 use crate::cases::{self, Arg, Rng};
 use crate::glue;
 use crate::project::{Project, tool_output};
-use crate::sig::{Function, Param, Ty};
+use crate::sig::{self, Function, Param, Ty};
 
 pub struct Options {
     pub seed: u64,
@@ -308,13 +308,14 @@ pub fn check(project: &Project, out: &Path, options: &Options) -> Result<Passed,
     let f = &project.function;
     let mut harness = build(project, out)?;
     let mut rng = Rng(options.seed);
-    let edges = cases::edge_inputs(&f.params, &mut rng);
+    let literals = sig::literals(&f.text);
+    let edges = cases::edge_inputs(&f.params, &literals, &mut rng);
     let edge_count = edges.len();
     let long_from = edge_count + options.cases as usize;
     let inputs = edges
         .into_iter()
-        .chain((0..options.cases).map(|_| cases::random_input(&f.params, &mut rng)))
-        .chain(cases::long_inputs(&f.params, options.seed));
+        .chain((0..options.cases).map(|_| cases::random_input(&f.params, &literals, &mut rng)))
+        .chain(cases::long_inputs(&f.params, &literals, options.seed));
     let (mut compared, mut skipped, mut example) = (0, 0, None);
     for (index, case) in inputs.enumerate() {
         let (kind, timeout) = if index < edge_count {

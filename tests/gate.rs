@@ -975,3 +975,25 @@ fn wrong_lists_are_refused() {
     );
     refused(&dir, "escape", "WRONG LENGTH: Rust returned");
 }
+
+/// Branches that only a literal of the original opens. A port that lacks them agrees on every
+/// other input.
+#[test]
+fn a_port_without_the_branch_of_one_literal_is_refused() {
+    let dir = fresh("literals");
+    let source = "\
+const LIMIT: usize = 300;
+pub fn suffix(t: &str) -> u32 { if t.len() > 9 && t.ends_with(\"-ng\\u{e0}y\") { 1 } else { 0 } }
+pub fn number(x: i64, y: u8) -> u32 { if x == -48_271 && y != 3 { 1 } else { 0 } }
+pub fn length(xs: &[i16]) -> u32 { if xs.len() == LIMIT { 1 } else { 0 } }
+pub fn header(xs: &[u8]) -> u32 { if xs.starts_with(b\"\\x89PNG\") { 1 } else { 0 } }
+pub fn ratio(x: f64) -> u32 { if x > 0.7312 && x < 0.73120001 { 1 } else { 0 } }
+";
+    fs::write(dir.join("a.rs"), source).unwrap();
+    for name in ["suffix", "number", "length", "header", "ratio"] {
+        let new = run(&dir, &["new", name, "--from", "a.rs", "--fn", name]);
+        assert_eq!(new.code, Some(0), "{}", new.text);
+        edit_port(&dir, name, "    assert false\n", "");
+        refused(&dir, name, "Rust returned 1, Blood returned 0");
+    }
+}
