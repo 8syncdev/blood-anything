@@ -1,6 +1,7 @@
 //! Inputs: edge values, seeded random values, and smaller versions of a failing input.
 
 use crate::sig::{Literals, Param, Ty};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Arg {
@@ -149,19 +150,28 @@ fn random_value(ty: Ty, literals: &Literals, rng: &mut Rng) -> u64 {
 /// Lengths around small windows and vector widths.
 const LENGTHS: [usize; 16] = [2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65];
 
-/// Slice lengths next to the numbers of the original. A lookup table can hold thousands of
-/// numbers, so only the first ones count.
+/// How many values all slices of literal lengths hold together. A lookup table can have
+/// thousands of numbers; the first ones in the text count.
+const LITERAL_VALUES: usize = 400_000;
+
+/// Slice lengths next to the numbers of the original.
 fn literal_lengths(literals: &Literals) -> Vec<usize> {
-    let mut out: Vec<usize> = literals
-        .numbers
-        .iter()
-        .filter(|n| (1..=4096).contains(&n.0))
-        .take(32)
-        .flat_map(|n| [n.0 as usize - 1, n.0 as usize, n.0 as usize + 1])
-        .collect();
-    out.sort_unstable();
-    out.dedup();
-    out
+    let mut out = BTreeSet::new();
+    let mut values = 0;
+    for &(n, _) in &literals.numbers {
+        if !(1..=4096).contains(&n) {
+            continue;
+        }
+        for len in n as usize - 1..=n as usize + 1 {
+            if out.insert(len) {
+                values += len;
+            }
+        }
+        if values > LITERAL_VALUES {
+            break;
+        }
+    }
+    out.into_iter().collect()
 }
 
 fn slice_edges(ty: Ty, literals: &Literals, rng: &mut Rng) -> Vec<Vec<u64>> {

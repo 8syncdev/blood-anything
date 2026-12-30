@@ -989,9 +989,21 @@ pub fn length(xs: &[i16]) -> u32 { if xs.len() == LIMIT { 1 } else { 0 } }
 pub fn header(xs: &[u8]) -> u32 { if xs.starts_with(b\"\\x89PNG\") { 1 } else { 0 } }
 pub fn ratio(x: f64) -> u32 { if x > 0.7312 && x < 0.73120001 { 1 } else { 0 } }
 pub fn magic(xs: &[u8]) -> u32 { if xs.starts_with(&[0x89, b'P', b',', 0x0a]) { 1 } else { 0 } }
+pub fn late(xs: &[i16]) -> u32 {
+    let t: [u8; 40] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+        23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40];
+    if xs.len() == 300 { t[0] as u32 } else { 0 }
+}
+pub fn chars(t: &str) -> u32 {
+    let common = |c: &char| matches!(c, 'a'|'b'|'c'|'d'|'e'|'f'|'g'|'h'|'i'|'j'|'k'|'l'|'m'|'n'|'o'
+        |'p'|'q'|'r'|'s'|'t'|'u'|'v'|'w'|'x'|'y'|'z'|'A'|'B'|'C'|'D'|'E'|'F'|'G'|'H'|'I'|'J');
+    if t.len() == 300 && t.chars().filter(common).count() < 299 { 1 } else { 0 }
+}
 ";
     fs::write(dir.join("a.rs"), source).unwrap();
-    for name in ["suffix", "number", "length", "header", "ratio", "magic"] {
+    for name in [
+        "suffix", "number", "length", "header", "ratio", "magic", "late", "chars",
+    ] {
         let new = run(&dir, &["new", name, "--from", "a.rs", "--fn", name]);
         assert_eq!(new.code, Some(0), "{}", new.text);
         edit_port(&dir, name, "    assert false\n", "");
