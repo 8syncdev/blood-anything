@@ -1,0 +1,23 @@
+/// Port of `loudest` from original.rs.
+namespace loudest
+
+@export("ba_loudest")
+pub fn port(sound: [i16], window: u64) -> u64 {
+    if window == 0 || sound.len() < window { return 0 }
+    let sum = 0u64
+    let best = 0u64
+    let at = 0u64
+    for i in 0..sound.len() {
+        let v = sound[i].to_i64()
+        sum += (v * v).to_u64()
+        if i >= window {
+            let old = sound[i - window].to_i64()
+            sum -= (old * old).to_u64()
+        }
+        if i + 1 >= window && sum > best {
+            best = sum
+            at = i + 1 - window
+        }
+    }
+    at
+}

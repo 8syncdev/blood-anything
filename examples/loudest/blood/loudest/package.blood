@@ -1,0 +1,4 @@
+Package {
+    name: "loudest"
+    ffi: Ffi { symbols: ["ba_*"] }
+}

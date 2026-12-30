@@ -1,0 +1,325 @@
+//! Inputs: edge values, seeded random values, and smaller versions of a failing input.
+
+use crate::sig::{Param, Ty};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Arg {
+    /// Raw bits of one value, sign extended for signed integers.
+    One(u64),
+    Many(Vec<u64>),
+}
+
+/// SplitMix64.
+pub struct Rng(pub u64);
+
+impl Rng {
+    pub fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+/// Keeps the low bits of the type, sign extended for signed integers.
+fn fit(ty: Ty, value: u64) -> u64 {
+    let shift = 64 - ty.bits();
+    if ty.is_signed() {
+        (((value << shift) as i64) >> shift) as u64
+    } else {
+        (value << shift) >> shift
+    }
+}
+
+pub fn from_f64(ty: Ty, v: f64) -> u64 {
+    if ty == Ty::F32 {
+        (v as f32).to_bits() as u64
+    } else {
+        v.to_bits()
+    }
+}
+
+fn edges(ty: Ty) -> Vec<u64> {
+    if ty == Ty::Bool {
+        return vec![0, 1];
+    }
+    if ty.is_float() {
+        let mut v: Vec<u64> = [
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            0.5,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ]
+        .into_iter()
+        .map(|x| from_f64(ty, x))
+        .collect();
+        if ty == Ty::F32 {
+            v.extend(
+                [f32::MIN, f32::MAX, f32::MIN_POSITIVE, f32::EPSILON]
+                    .map(|x| x.to_bits() as u64)
+                    .into_iter()
+                    .chain([1]),
+            );
+        } else {
+            v.extend(
+                [f64::MIN, f64::MAX, f64::MIN_POSITIVE, f64::EPSILON]
+                    .map(f64::to_bits)
+                    .into_iter()
+                    .chain([1]),
+            );
+        }
+        return v;
+    }
+    let max = u64::MAX >> (64 - ty.bits() + ty.is_signed() as u32);
+    let mut v = vec![0, 1, 2, max, max - 1];
+    if ty.is_signed() {
+        let min = !max; // two's complement minimum, already sign extended
+        v.extend([u64::MAX, min, min + 1]);
+    } else {
+        v.push(max / 2 + 1);
+    }
+    v
+}
+
+fn random_value(ty: Ty, rng: &mut Rng) -> u64 {
+    if ty == Ty::Bool {
+        return rng.below(2);
+    }
+    match rng.below(8) {
+        0 => {
+            let e = edges(ty);
+            e[rng.below(e.len() as u64) as usize]
+        }
+        1..=4 => {
+            let small = rng.below(17) as i64
+                - if ty.is_signed() || ty.is_float() {
+                    8
+                } else {
+                    0
+                };
+            if ty.is_float() {
+                from_f64(ty, small as f64 / 4.0)
+            } else {
+                fit(ty, small as u64)
+            }
+        }
+        _ => {
+            let r = rng.next();
+            if ty.is_float() && rng.below(2) == 0 {
+                from_f64(ty, (r as i32) as f64 / 1024.0)
+            } else {
+                fit(ty, r)
+            }
+        }
+    }
+}
+
+/// Lengths around small windows and vector widths.
+const LENGTHS: [usize; 16] = [2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65];
+
+fn slice_edges(ty: Ty, rng: &mut Rng) -> Vec<Vec<u64>> {
+    let e = edges(ty);
+    let mut out = vec![Vec::new()];
+    out.extend(e.iter().map(|&x| vec![x]));
+    for n in LENGTHS {
+        out.push((0..n).map(|_| random_value(ty, rng)).collect());
+    }
+    for &x in &e {
+        out.push(vec![x; 17]);
+        out.push(vec![x; 1000]);
+    }
+    out
+}
+
+/// Deterministic edge inputs: the full product when it is small, a sample of it when it is not.
+pub fn edge_inputs(params: &[Param], rng: &mut Rng) -> Vec<Vec<Arg>> {
+    const LIMIT: usize = 2000;
+    let pools: Vec<Vec<Arg>> = params
+        .iter()
+        .map(|p| {
+            if p.slice {
+                slice_edges(p.ty, rng).into_iter().map(Arg::Many).collect()
+            } else {
+                let mut v = edges(p.ty);
+                if !p.ty.is_float() && p.ty != Ty::Bool {
+                    v.extend([3, 4, 8, 16, 17, 64]);
+                }
+                v.into_iter().map(Arg::One).collect()
+            }
+        })
+        .collect();
+    let product = pools.iter().fold(1usize, |n, p| n.saturating_mul(p.len()));
+    if product <= LIMIT {
+        return (0..product)
+            .map(|mut n| {
+                pools
+                    .iter()
+                    .map(|p| {
+                        let a = p[n % p.len()].clone();
+                        n /= p.len();
+                        a
+                    })
+                    .collect()
+            })
+            .collect();
+    }
+    let pick = |p: &[Arg], rng: &mut Rng| p[rng.below(p.len() as u64) as usize].clone();
+    let mut out = Vec::new();
+    // Every edge of every parameter at least once.
+    for (i, pool) in pools.iter().enumerate() {
+        for a in pool {
+            let mut case: Vec<Arg> = pools.iter().map(|p| pick(p, rng)).collect();
+            case[i] = a.clone();
+            out.push(case);
+        }
+    }
+    while out.len() < LIMIT {
+        out.push(pools.iter().map(|p| pick(p, rng)).collect());
+    }
+    out
+}
+
+pub fn random_input(params: &[Param], rng: &mut Rng) -> Vec<Arg> {
+    let mut case: Vec<Arg> = params
+        .iter()
+        .map(|p| {
+            if !p.slice {
+                return Arg::One(random_value(p.ty, rng));
+            }
+            let n = match rng.below(20) {
+                0 => 1000,
+                1..=8 => rng.below(9),
+                _ => rng.below(81),
+            };
+            let constant = random_value(p.ty, rng);
+            let mode = rng.below(4);
+            Arg::Many(
+                (0..n)
+                    .map(|_| match mode {
+                        0 => constant,
+                        _ => random_value(p.ty, rng),
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
+    // Window-like scalars: often near the length of a slice.
+    let lengths: Vec<u64> = case
+        .iter()
+        .filter_map(|a| match a {
+            Arg::Many(v) => Some(v.len() as u64),
+            Arg::One(_) => None,
+        })
+        .collect();
+    if !lengths.is_empty() {
+        for (p, a) in params.iter().zip(&mut case) {
+            if !p.slice && !p.ty.is_float() && p.ty != Ty::Bool && rng.below(2) == 0 {
+                let len = lengths[rng.below(lengths.len() as u64) as usize];
+                let near = match rng.below(4) {
+                    0 => len.wrapping_sub(1),
+                    1 => len,
+                    2 => len + 1,
+                    _ => rng.below(len + 1),
+                };
+                *a = Arg::One(fit(p.ty, near));
+            }
+        }
+    }
+    case
+}
+
+/// Simpler values than `v`. Never returns a value that could lead back to `v`.
+fn simpler_values(ty: Ty, v: u64) -> Vec<u64> {
+    if ty.is_float() {
+        let (zero, one) = (from_f64(ty, 0.0), from_f64(ty, 1.0));
+        return if v == zero {
+            vec![]
+        } else if v == one {
+            vec![zero]
+        } else {
+            vec![zero, one]
+        };
+    }
+    let magnitude = |x: u64| {
+        if ty.is_signed() {
+            (x as i64).unsigned_abs()
+        } else {
+            x
+        }
+    };
+    let toward_zero = if ty.is_signed() && (v as i64) < 0 {
+        v.wrapping_add(1)
+    } else {
+        v.wrapping_sub(1)
+    };
+    let half = if ty.is_signed() {
+        ((v as i64) / 2) as u64
+    } else {
+        v / 2
+    };
+    let mut out = vec![0, 1, half, toward_zero];
+    out.retain(|&c| magnitude(c) < magnitude(v));
+    out.dedup();
+    out
+}
+
+/// Candidates that are smaller than `case`, biggest cuts first.
+pub fn simpler(params: &[Param], case: &[Arg]) -> Vec<Vec<Arg>> {
+    let mut out = Vec::new();
+    let mut with = |i: usize, a: Arg| {
+        let mut c = case.to_vec();
+        c[i] = a;
+        out.push(c);
+    };
+    for (i, (p, a)) in params.iter().zip(case).enumerate() {
+        match a {
+            Arg::One(v) => simpler_values(p.ty, *v)
+                .into_iter()
+                .for_each(|c| with(i, Arg::One(c))),
+            Arg::Many(v) => {
+                let mut cut = v.len();
+                while cut > 0 {
+                    for from in (0..v.len()).step_by(cut).take(40) {
+                        let mut s = v.clone();
+                        s.drain(from..(from + cut).min(v.len()));
+                        with(i, Arg::Many(s));
+                    }
+                    cut /= 2;
+                }
+                for at in 0..v.len().min(40) {
+                    for c in simpler_values(p.ty, v[at]) {
+                        let mut s = v.clone();
+                        s[at] = c;
+                        with(i, Arg::Many(s));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edges_hold_the_limits_of_the_type() {
+        let e = edges(Ty::I16);
+        for v in [0i64, 1, -1, i16::MIN as i64, i16::MAX as i64] {
+            assert!(e.contains(&(v as u64)), "missing {v}");
+        }
+        assert!(edges(Ty::U64).contains(&u64::MAX));
+        assert!(edges(Ty::I64).contains(&(i64::MIN as u64)));
+        assert!(edges(Ty::F64).contains(&(-0.0f64).to_bits()));
+    }
+}

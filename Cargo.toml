@@ -1,0 +1,9 @@
+[package]
+name = "blood-anything"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Port Rust functions to Blood behind a C ABI, and refuse ports that behave differently"
+publish = false
+
+[dependencies]
