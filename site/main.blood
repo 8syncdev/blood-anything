@@ -132,7 +132,7 @@ priv fn page(mut v: web.View<()>) {
                     v.code { v =>
                         v.text("$$ blood-anything check loudest\n")
                         v.el("b") { v => v.text("MISMATCH: Rust returned 0, Blood returned 1") }
-                        v.text("\nfound on edge input #43, seed 1; shrunk to:\n  sound = [1] (length 1)\n  window = 1")
+                        v.text("\nfound on edge input #46, seed 1; shrunk to:\n  sound = [1] (length 1)\n  window = 1")
                     }
                 }
             }
