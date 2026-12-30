@@ -91,6 +91,9 @@ The port runs in your process with your rights.
 - **Edge inputs:** the limits of each type, and slices of up to 1000 elements.
 - **Random inputs** (`--cases`): slices of up to 80 elements, and 1000 now and then. Values come
   from the whole range of the type, with small values and limits more often.
+- **Literals of the original:** the strings, chars and numbers written in the function and in what it
+  uses. Texts and byte slices get the strings, numbers come with their neighbours, and slices get
+  lengths next to them. So a branch behind `ends_with("-day")` or `len() > 300` is reached.
 - **Long slices:** 65536 and 131072 elements, filled with the largest value of the type, then the
   smallest (`false`, `0` or the most negative), then random bits over the whole range. Integer
   scalars are 1/16 of the length, then the length. Each of these gets at least 30 seconds.
@@ -108,7 +111,7 @@ The example port with `at = i + 1 - window` changed to `at = i + 2 - window`:
 ```text
 $ blood-anything check loudest
 MISMATCH: Rust returned 0, Blood returned 1
-found on edge input #43, seed 1; shrunk to:
+found on edge input #46, seed 1; shrunk to:
   sound = [1] (length 1)
   window = 1
 rerun: blood-anything check loudest --seed 1 --cases 2000

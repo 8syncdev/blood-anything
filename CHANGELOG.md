@@ -31,4 +31,5 @@
   joining marks and characters of every length.
 - Functions that return a `String` or a `Vec` of numbers or bools. The port writes to a buffer and says
   how much room the result takes.
+- `check` also tries the strings, chars and numbers written in the original.
 - `SECURITY.md` and private vulnerability reports.

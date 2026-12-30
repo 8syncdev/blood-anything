@@ -1,6 +1,6 @@
 //! Inputs: edge values, seeded random values, and smaller versions of a failing input.
 
-use crate::sig::{Param, Ty};
+use crate::sig::{Literals, Param, Ty};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Arg {
@@ -23,6 +23,10 @@ impl Rng {
 
     fn below(&mut self, n: u64) -> u64 {
         self.next() % n
+    }
+
+    fn pick<'a, T>(&mut self, from: &'a [T]) -> &'a T {
+        &from[self.below(from.len() as u64) as usize]
     }
 }
 
@@ -90,9 +94,28 @@ fn edges(ty: Ty) -> Vec<u64> {
     v
 }
 
-fn random_value(ty: Ty, rng: &mut Rng) -> u64 {
+/// A number from the Rust original as `ty`, with its neighbours: where `<` and `<=` differ.
+fn around(ty: Ty, (int, float): (u64, f64)) -> [u64; 4] {
+    if ty.is_float() {
+        let v = from_f64(ty, float);
+        [v, v.wrapping_sub(1), v + 1, from_f64(ty, -float)]
+    } else {
+        [
+            int,
+            int.wrapping_sub(1),
+            int.wrapping_add(1),
+            int.wrapping_neg(),
+        ]
+        .map(|v| fit(ty, v))
+    }
+}
+
+fn random_value(ty: Ty, literals: &Literals, rng: &mut Rng) -> u64 {
     if ty == Ty::Bool {
         return rng.below(2);
+    }
+    if !literals.numbers.is_empty() && rng.below(8) == 0 {
+        return around(ty, *rng.pick(&literals.numbers))[rng.below(4) as usize];
     }
     match rng.below(8) {
         0 => {
@@ -126,12 +149,31 @@ fn random_value(ty: Ty, rng: &mut Rng) -> u64 {
 /// Lengths around small windows and vector widths.
 const LENGTHS: [usize; 16] = [2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65];
 
-fn slice_edges(ty: Ty, rng: &mut Rng) -> Vec<Vec<u64>> {
+/// Slice lengths next to the numbers of the original. A lookup table can hold thousands of
+/// numbers, so only the first ones count.
+fn literal_lengths(literals: &Literals) -> Vec<usize> {
+    let mut out: Vec<usize> = literals
+        .numbers
+        .iter()
+        .filter(|n| (1..=4096).contains(&n.0))
+        .take(32)
+        .flat_map(|n| [n.0 as usize - 1, n.0 as usize, n.0 as usize + 1])
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+fn slice_edges(ty: Ty, literals: &Literals, rng: &mut Rng) -> Vec<Vec<u64>> {
     let e = edges(ty);
     let mut out = vec![Vec::new()];
     out.extend(e.iter().map(|&x| vec![x]));
-    for n in LENGTHS {
-        out.push((0..n).map(|_| random_value(ty, rng)).collect());
+    for n in LENGTHS.into_iter().chain(literal_lengths(literals)) {
+        out.push((0..n).map(|_| random_value(ty, literals, rng)).collect());
+    }
+    if ty == Ty::U8 {
+        let word = |w: &Vec<u8>| w.iter().map(|&b| b.into()).collect();
+        out.extend(literals.words.iter().map(word));
     }
     for &x in &e {
         out.push(vec![x; 17]);
@@ -217,19 +259,34 @@ fn random_char(rng: &mut Rng) -> char {
     }
 }
 
-/// Random characters up to `len` bytes.
-fn random_text(len: usize, rng: &mut Rng) -> Vec<u64> {
+/// Random characters up to `len` bytes. Every second text also holds words and numbers of the
+/// original: a branch behind `ends_with("-day")` is out of reach for characters alone.
+fn random_text(len: usize, literals: &Literals, rng: &mut Rng) -> Vec<u64> {
     let mut out = String::with_capacity(len);
+    let words = !literals.words.is_empty() && rng.below(2) == 0;
+    let numbers = !literals.numbers.is_empty() && rng.below(2) == 0;
     loop {
-        let c = random_char(rng);
-        if out.len() + c.len_utf8() > len {
+        let before = out.len();
+        match rng.below(8) {
+            0 | 1 if words => {
+                if let Ok(word) = std::str::from_utf8(rng.pick(&literals.words)) {
+                    out.push_str(word);
+                }
+            }
+            2 if numbers => {
+                let n = rng.pick(&literals.numbers).0;
+                out.push_str(&n.saturating_add(rng.below(2)).to_string());
+            }
+            _ => out.push(random_char(rng)),
+        }
+        if out.len() > len {
+            out.truncate(before);
             return bytes(&out);
         }
-        out.push(c);
     }
 }
 
-fn text_edges(rng: &mut Rng) -> Vec<Vec<u64>> {
+fn text_edges(literals: &Literals, rng: &mut Rng) -> Vec<Vec<u64>> {
     let mut out: Vec<String> = [
         "",
         "  ",
@@ -259,8 +316,12 @@ fn text_edges(rng: &mut Rng) -> Vec<Vec<u64>> {
     .into();
     out.extend(CHARS.iter().map(char::to_string));
     out.extend(["a", " ", "\u{a0}", "\u{10ffff}"].map(|c| c.repeat(1000)));
+    for word in literals.words.iter().flat_map(|w| std::str::from_utf8(w)) {
+        out.extend([word.into(), format!("a{word}"), format!("{word}a")]);
+    }
     let mut out: Vec<Vec<u64>> = out.iter().map(|t| bytes(t)).collect();
-    out.extend(LENGTHS.map(|n| random_text(n, rng)));
+    let lengths = LENGTHS.into_iter().chain(literal_lengths(literals));
+    out.extend(lengths.map(|n| random_text(n, literals, rng)));
     out
 }
 
@@ -276,19 +337,28 @@ pub fn prose(len: usize) -> Arg {
 }
 
 /// Deterministic edge inputs: the full product when it is small, a sample of it when it is not.
-pub fn edge_inputs(params: &[Param], rng: &mut Rng) -> Vec<Vec<Arg>> {
+pub fn edge_inputs(params: &[Param], literals: &Literals, rng: &mut Rng) -> Vec<Vec<Arg>> {
     const LIMIT: usize = 2000;
     let pools: Vec<Vec<Arg>> = params
         .iter()
         .map(|p| {
             if p.text {
-                text_edges(rng).into_iter().map(Arg::Many).collect()
+                text_edges(literals, rng)
+                    .into_iter()
+                    .map(Arg::Many)
+                    .collect()
             } else if p.slice {
-                slice_edges(p.ty, rng).into_iter().map(Arg::Many).collect()
+                slice_edges(p.ty, literals, rng)
+                    .into_iter()
+                    .map(Arg::Many)
+                    .collect()
             } else {
                 let mut v = edges(p.ty);
                 if !p.ty.is_float() && p.ty != Ty::Bool {
                     v.extend([3, 4, 8, 16, 17, 64]);
+                }
+                if p.ty != Ty::Bool {
+                    v.extend(literals.numbers.iter().flat_map(|&n| around(p.ty, n)));
                 }
                 v.into_iter().map(Arg::One).collect()
             }
@@ -309,18 +379,17 @@ pub fn edge_inputs(params: &[Param], rng: &mut Rng) -> Vec<Vec<Arg>> {
             })
             .collect();
     }
-    let pick = |p: &[Arg], rng: &mut Rng| p[rng.below(p.len() as u64) as usize].clone();
     let mut out = Vec::new();
     // Every edge of every parameter at least once.
     for (i, pool) in pools.iter().enumerate() {
         for a in pool {
-            let mut case: Vec<Arg> = pools.iter().map(|p| pick(p, rng)).collect();
+            let mut case: Vec<Arg> = pools.iter().map(|p| rng.pick(p).clone()).collect();
             case[i] = a.clone();
             out.push(case);
         }
     }
     while out.len() < LIMIT {
-        out.push(pools.iter().map(|p| pick(p, rng)).collect());
+        out.push(pools.iter().map(|p| rng.pick(p).clone()).collect());
     }
     out
 }
@@ -331,7 +400,11 @@ const LONG_LENGTHS: [usize; 2] = [65536, 131072];
 /// Long slices filled with the largest value, the smallest, then the whole range.
 /// Integer scalars are a sixteenth of the length, then the length, like window sizes.
 /// Built one at a time: each case holds up to 131072 values per slice.
-pub fn long_inputs(params: &[Param], seed: u64) -> impl Iterator<Item = Vec<Arg>> + '_ {
+pub fn long_inputs<'a>(
+    params: &'a [Param],
+    literals: &'a Literals,
+    seed: u64,
+) -> impl Iterator<Item = Vec<Arg>> + 'a {
     let integer = |p: &Param| !p.ty.is_float() && p.ty != Ty::Bool;
     let has_slice = params.iter().any(|p| p.slice);
     let divisors: &[usize] = if params.iter().any(|p| !p.slice && integer(p)) {
@@ -356,7 +429,7 @@ pub fn long_inputs(params: &[Param], seed: u64) -> impl Iterator<Item = Vec<Arg>
                         return Arg::Many(match fill {
                             0 => bytes(&"\u{10ffff}".repeat(len / 4)),
                             1 => bytes(&"\0".repeat(len)),
-                            _ => random_text(len, &mut rng),
+                            _ => random_text(len, literals, &mut rng),
                         });
                     }
                     let mut value = || match fill {
@@ -395,12 +468,12 @@ fn smallest(ty: Ty) -> u64 {
     }
 }
 
-pub fn random_input(params: &[Param], rng: &mut Rng) -> Vec<Arg> {
+pub fn random_input(params: &[Param], literals: &Literals, rng: &mut Rng) -> Vec<Arg> {
     let mut case: Vec<Arg> = params
         .iter()
         .map(|p| {
             if !p.slice {
-                return Arg::One(random_value(p.ty, rng));
+                return Arg::One(random_value(p.ty, literals, rng));
             }
             let n = match rng.below(20) {
                 0 => 1000,
@@ -408,15 +481,15 @@ pub fn random_input(params: &[Param], rng: &mut Rng) -> Vec<Arg> {
                 _ => rng.below(81),
             };
             if p.text {
-                return Arg::Many(random_text(n as usize, rng));
+                return Arg::Many(random_text(n as usize, literals, rng));
             }
-            let constant = random_value(p.ty, rng);
+            let constant = random_value(p.ty, literals, rng);
             let mode = rng.below(4);
             Arg::Many(
                 (0..n)
                     .map(|_| match mode {
                         0 => constant,
-                        _ => random_value(p.ty, rng),
+                        _ => random_value(p.ty, literals, rng),
                     })
                     .collect(),
             )
@@ -575,7 +648,7 @@ mod tests {
             let mut rng = Rng(seed);
             let mut seen = String::new();
             for _ in 0..2000 {
-                if let Arg::Many(v) = &random_input(&params, &mut rng)[0] {
+                if let Arg::Many(v) = &random_input(&params, &Literals::default(), &mut rng)[0] {
                     seen.push_str(&text(v));
                 }
             }
