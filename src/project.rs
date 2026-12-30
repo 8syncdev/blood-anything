@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::sig::{self, Function, Ty};
+use crate::sig::{self, Function, Param, Ty};
 use crate::{glue, policy, run};
 
 /// Runs a command; `Err` carries everything it printed.
@@ -120,27 +120,19 @@ fn stub(name: &str, f: &Function) -> String {
         "layer",
         "namespace",
     ];
-    let params: Vec<String> = f
-        .params
-        .iter()
-        .map(|p| {
-            let escape = if KEYWORDS.contains(&p.name.as_str()) {
-                "r#"
-            } else {
-                ""
-            };
-            match p.slice {
-                true => format!("{escape}{}: [{}]", p.name, p.ty.blood()),
-                false => format!("{escape}{}: {}", p.name, p.ty.blood()),
-            }
-        })
-        .collect();
-    let zero = match f.ret {
-        Ty::Bool => "false",
-        t if t.is_float() => "0.0",
-        _ => "0",
+    let declare = |p: &Param| {
+        let escape = if KEYWORDS.contains(&p.name.as_str()) {
+            "r#"
+        } else {
+            ""
+        };
+        match p.slice {
+            true => format!("{escape}{}: [{}]", p.name, p.ty.blood()),
+            false => format!("{escape}{}: {}", p.name, p.ty.blood()),
+        }
     };
-    let text: String = f
+    let mut params: Vec<String> = f.params.iter().map(declare).collect();
+    let mut notes: String = f
         .params
         .iter()
         .filter(|p| p.text)
@@ -151,12 +143,29 @@ fn stub(name: &str, f: &Function) -> String {
             )
         })
         .collect();
+    let zero = match f.ret.ty {
+        _ if f.ret.slice => "0",
+        Ty::Bool => "false",
+        t if t.is_float() => "0.0",
+        _ => "0",
+    };
+    let mut returns = f.ret.ty.blood();
+    if f.ret.slice {
+        returns = "u64";
+        params.push(format!("mut {}", declare(&f.ret)));
+        let out = &f.ret.name;
+        notes.push_str(&format!(
+            "///\n/// Write the result to `{out}` and return its length. When `{out}` is too short, return the length\n/// of the whole result without writing past its end: the caller comes back once with exactly that much room.\n"
+        ));
+        if f.ret.text {
+            notes.push_str(&format!("/// `{out}` takes UTF-8 bytes.\n"));
+        }
+    }
     format!(
-        "/// Port of `{}` from original.rs.\n{text}namespace {name}\n\n@export(\"{}\")\npub fn port({}) -> {} {{\n    // Write the port here. It traps until you do, so `check` fails.\n    assert false\n    {zero}\n}}\n",
+        "/// Port of `{}` from original.rs.\n{notes}namespace {name}\n\n@export(\"{}\")\npub fn port({}) -> {returns} {{\n    // Write the port here. It traps until you do, so `check` fails.\n    assert false\n    {zero}\n}}\n",
         f.name,
         export_name(name),
         params.join(", "),
-        f.ret.blood(),
     )
 }
 
@@ -326,7 +335,13 @@ impl Project {
                 false => wanted.push(p.ty.c().to_string()),
             }
         }
-        let wanted = format!("{} {export}({})", self.function.ret.c(), wanted.join(", "));
+        let ret = &self.function.ret;
+        let mut returns = ret.ty.c();
+        if ret.slice {
+            returns = "uint64_t";
+            wanted.extend([format!("{} *", ret.ty.c()), "size_t".into()]);
+        }
+        let wanted = format!("{returns} {export}({})", wanted.join(", "));
         let found = header
             .lines()
             .find(|l| l.starts_with("extern ") && l.contains(&format!(" {export}(")))

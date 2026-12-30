@@ -107,6 +107,15 @@ pub struct Param {
 }
 
 impl Param {
+    /// The type that owns the value: what a function returns.
+    pub fn owned(&self) -> String {
+        match (self.text, self.slice) {
+            (true, _) => "String".into(),
+            (false, true) => format!("Vec<{}>", self.ty.rust()),
+            (false, false) => self.ty.rust().into(),
+        }
+    }
+
     /// The type as the Rust original declares it.
     pub fn rust(&self) -> String {
         match (self.text, self.slice) {
@@ -121,7 +130,9 @@ impl Param {
 pub struct Function {
     pub name: String,
     pub params: Vec<Param>,
-    pub ret: Ty,
+    /// What it returns. A `String` or `Vec` leaves the port through one more parameter,
+    /// and this is its name there.
+    pub ret: Param,
     /// The function from its `fn` keyword, and the items of the file it needs, in file order.
     pub text: String,
     /// How many items it needs, imports not counted.
@@ -142,7 +153,7 @@ impl Function {
             "{}({}) -> {}",
             self.name,
             params.join(", "),
-            self.ret.rust()
+            self.ret.owned()
         )
     }
 }
@@ -800,7 +811,7 @@ impl<'a> Source<'a> {
     }
 
     /// Parameters and return type of the `fn` at token `k`.
-    fn signature(&self, k: usize) -> Result<(Vec<Param>, Ty), Refusal> {
+    fn signature(&self, k: usize) -> Result<(Vec<Param>, Param), Refusal> {
         let (toks, masked) = (&self.toks, self.masked);
         let punct = |i: usize, p: &[u8]| toks.get(i).is_some_and(|t| t.1 == p);
         if punct(k + 2, b"<") {
@@ -875,19 +886,37 @@ impl<'a> Source<'a> {
 
         let tail = text_of(toks[close].0 + 1, toks[open_body].0);
         let Some(ret) = tail.strip_prefix("->") else {
-            return Err(
-                "the function must return a scalar, and `where` clauses are refused".into(),
-            );
+            return Err("the function must return a value, and `where` clauses are refused".into());
         };
-        let ret = Ty::parse(ret.trim()).ok_or_else(|| {
+        let compact: String = ret.split_whitespace().collect();
+        let text = compact == "String";
+        let (inner, slice) = match compact
+            .strip_prefix("Vec<")
+            .and_then(|t| t.strip_suffix('>'))
+        {
+            Some(inner) => (inner, true),
+            None if text => ("u8", true),
+            None => (compact.as_str(), false),
+        };
+        let ty = Ty::parse(inner).ok_or_else(|| {
             refusal(
                 format!("return type `{}`", ret.trim()),
                 format!(
-                    "unsupported return type `{}` (only integer, float and bool scalars)",
+                    "unsupported return type `{}` (supported: integers, floats, bool, `Vec<T>` of those, `String`)",
                     ret.trim()
                 ),
             )
         })?;
+        let free = |name: &&str| params.iter().all(|p| p.name != *name);
+        let name = ["out", "result", "blood_out"].into_iter().find(free);
+        let ret = Param {
+            name: name
+                .ok_or("parameters named `out`, `result` and `blood_out`")?
+                .into(),
+            ty,
+            slice,
+            text,
+        };
         Ok((params, ret))
     }
 }
@@ -915,7 +944,7 @@ mod tests {
         let f = find(src, "pick").unwrap();
         assert_eq!(f.params.len(), 2);
         assert!(f.params[0].slice && f.params[0].ty == Ty::I16);
-        assert_eq!((f.params[1].ty, f.ret), (Ty::Usize, Ty::U64));
+        assert_eq!((f.params[1].ty, f.ret.ty), (Ty::Usize, Ty::U64));
         assert!(f.text.starts_with("fn pick(") && f.text.ends_with("0\n            }"));
     }
 

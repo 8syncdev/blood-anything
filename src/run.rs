@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::cases::{self, Arg, Rng};
 use crate::project::{Project, tool_output};
-use crate::sig::{Function, Ty};
+use crate::sig::{Function, Param, Ty};
 
 pub struct Options {
     pub seed: u64,
@@ -30,11 +30,11 @@ impl Default for Options {
 #[derive(Debug)]
 pub enum Failure {
     Differs {
-        rust: u64,
-        blood: u64,
+        rust: Arg,
+        blood: Arg,
     },
     Trap {
-        rust: u64,
+        rust: Arg,
         code: i64,
         message: String,
     },
@@ -153,7 +153,7 @@ impl Harness {
         }
     }
 
-    fn run(&mut self, ret: Ty, case: &[Arg], timeout: Duration) -> Result<Outcome, String> {
+    fn run(&mut self, ret: &Param, case: &[Arg], timeout: Duration) -> Result<Outcome, String> {
         self.send('C', case)?;
         let wait = timeout.max(Duration::from_secs(10));
         let first = self
@@ -171,7 +171,7 @@ impl Harness {
         }
         let rust = first
             .strip_prefix("R ")
-            .and_then(|v| u64::from_str_radix(v, 16).ok())
+            .and_then(read_value)
             .ok_or_else(|| format!("unexpected harness reply: {first}"))?;
         let second = match self.receive(timeout) {
             Ok(line) => line,
@@ -179,7 +179,7 @@ impl Harness {
             Err(Some(status)) => return Ok(Outcome::Failed(Failure::Crash(status))),
         };
         let mut parts = second.splitn(4, ' ').skip(1);
-        let blood = parts.next().and_then(|v| u64::from_str_radix(v, 16).ok());
+        let blood = parts.next().and_then(read_value);
         let code = parts.next().and_then(|v| v.parse::<i64>().ok());
         let (Some(blood), Some(code)) = (blood, code) else {
             return Err(format!("unexpected harness reply: {second}"));
@@ -192,7 +192,7 @@ impl Harness {
                 message,
             }));
         }
-        Ok(if equal(ret, rust, blood) {
+        Ok(if equal(ret.ty, &rust, &blood) {
             Outcome::Same
         } else {
             Outcome::Failed(Failure::Differs { rust, blood })
@@ -201,16 +201,35 @@ impl Harness {
 }
 
 /// Bit for bit, except that every NaN equals every NaN.
-fn equal(ty: Ty, a: u64, b: u64) -> bool {
-    a == b
-        || match ty {
-            Ty::F32 => f32::from_bits(a as u32).is_nan() && f32::from_bits(b as u32).is_nan(),
-            Ty::F64 => f64::from_bits(a).is_nan() && f64::from_bits(b).is_nan(),
-            _ => false,
+fn equal(ty: Ty, a: &Arg, b: &Arg) -> bool {
+    let same = |a: u64, b: u64| {
+        a == b
+            || match ty {
+                Ty::F32 => f32::from_bits(a as u32).is_nan() && f32::from_bits(b as u32).is_nan(),
+                Ty::F64 => f64::from_bits(a).is_nan() && f64::from_bits(b).is_nan(),
+                _ => false,
+            }
+    };
+    match (a, b) {
+        (Arg::One(a), Arg::One(b)) => same(*a, *b),
+        (Arg::Many(a), Arg::Many(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(&a, &b)| same(a, b))
         }
+        _ => false,
+    }
 }
 
-pub fn show_value(ty: Ty, bits: u64) -> String {
+/// `1f`, or `[1,1f]` for a list.
+fn read_value(text: &str) -> Option<Arg> {
+    let number = |v: &str| u64::from_str_radix(v, 16).ok();
+    let Some(list) = text.strip_prefix('[') else {
+        return number(text).map(Arg::One);
+    };
+    let list = list.strip_suffix(']')?.split(',').filter(|v| !v.is_empty());
+    list.map(number).collect::<Option<_>>().map(Arg::Many)
+}
+
+fn show_value(ty: Ty, bits: u64) -> String {
     match ty {
         Ty::Bool => (bits != 0).to_string(),
         Ty::F32 => format!("{:?} (bits {bits:#010x})", f32::from_bits(bits as u32)),
@@ -220,29 +239,33 @@ pub fn show_value(ty: Ty, bits: u64) -> String {
     }
 }
 
+/// A value in full, or the start of a long one with its size.
+fn show(p: &Param, value: &Arg) -> String {
+    match value {
+        Arg::One(v) => show_value(p.ty, *v),
+        Arg::Many(v) if p.text => {
+            let bytes: Vec<u8> = v.iter().map(|&b| b as u8).collect();
+            // A port can return bytes that are not UTF-8.
+            let Ok(text) = String::from_utf8(bytes) else {
+                return format!("{} bytes that are not UTF-8", v.len());
+            };
+            let shown: String = text.chars().take(80).collect();
+            let more = if shown.len() < text.len() { ".." } else { "" };
+            format!("{shown:?}{more} ({} bytes)", v.len())
+        }
+        Arg::Many(v) => {
+            let shown: Vec<String> = v.iter().take(32).map(|&v| show_value(p.ty, v)).collect();
+            let more = if v.len() > 32 { ", .." } else { "" };
+            format!("[{}{more}] (length {})", shown.join(", "), v.len())
+        }
+    }
+}
+
 fn show_input(f: &Function, case: &[Arg]) -> String {
     f.params
         .iter()
         .zip(case)
-        .map(|(p, a)| match a {
-            Arg::One(v) => format!("  {} = {}\n", p.name, show_value(p.ty, *v)),
-            Arg::Many(v) if p.text => {
-                let text = cases::text(v);
-                let shown: String = text.chars().take(80).collect();
-                let more = if shown.len() < text.len() { ".." } else { "" };
-                format!("  {} = {shown:?}{more} ({} bytes)\n", p.name, v.len())
-            }
-            Arg::Many(v) => {
-                let shown: Vec<String> = v.iter().take(32).map(|&v| show_value(p.ty, v)).collect();
-                let more = if v.len() > 32 { ", .." } else { "" };
-                format!(
-                    "  {} = [{}{more}] (length {})\n",
-                    p.name,
-                    shown.join(", "),
-                    v.len()
-                )
-            }
-        })
+        .map(|(p, a)| format!("  {} = {}\n", p.name, show(p, a)))
         .collect()
 }
 
@@ -300,7 +323,7 @@ pub fn check(project: &Project, out: &Path, options: &Options) -> Result<Passed,
         } else {
             ("long", options.timeout.max(LONG_TIMEOUT))
         };
-        let outcome = harness.run(f.ret, &case, timeout).map_err(|e| {
+        let outcome = harness.run(&f.ret, &case, timeout).map_err(|e| {
             format!(
                 "{e}\non {kind} input #{index} ({}), seed {}",
                 shape(f, &case),
@@ -321,7 +344,7 @@ pub fn check(project: &Project, out: &Path, options: &Options) -> Result<Passed,
                 let (case, failure) = shrink(&mut harness, f, case, failure, &limits)?;
                 return Err(format!(
                     "{}\nfound on {kind} input #{index}, seed {}; shrunk to:\n{}rerun: blood-anything check {} --seed {} --cases {}",
-                    describe(f.ret, &failure, &limits),
+                    describe(&f.ret, &failure, &limits),
                     options.seed,
                     show_input(f, &case),
                     project.name,
@@ -346,12 +369,12 @@ pub fn check(project: &Project, out: &Path, options: &Options) -> Result<Passed,
     })
 }
 
-fn describe(ret: Ty, failure: &Failure, options: &Options) -> String {
+fn describe(ret: &Param, failure: &Failure, options: &Options) -> String {
     match failure {
         Failure::Differs { rust, blood } => format!(
             "MISMATCH: Rust returned {}, Blood returned {}",
-            show_value(ret, *rust),
-            show_value(ret, *blood)
+            show(ret, rust),
+            show(ret, blood)
         ),
         Failure::Trap {
             rust,
@@ -359,7 +382,7 @@ fn describe(ret: Ty, failure: &Failure, options: &Options) -> String {
             message,
         } => format!(
             "TRAP: Rust returned {}, Blood trapped (code {code}: {message})",
-            show_value(ret, *rust)
+            show(ret, rust)
         ),
         Failure::Crash(status) => format!("CRASH: the process died inside Blood ({status})"),
         Failure::Hang => format!(
@@ -399,7 +422,7 @@ fn shrink(
                 break;
             }
             attempts -= 1;
-            if let Outcome::Failed(next) = harness.run(f.ret, &candidate, options.timeout)?
+            if let Outcome::Failed(next) = harness.run(&f.ret, &candidate, options.timeout)?
                 && next.same_kind(&failure)
             {
                 smaller = Some((candidate, next));
@@ -508,7 +531,7 @@ pub fn bench(project: &Project, passed: &mut Passed, options: &Options) -> Resul
     let mut kept = Vec::new();
     for case in bench_inputs(f, options.seed) {
         let outcome = harness
-            .run(f.ret, &case, options.timeout.max(LONG_TIMEOUT))
+            .run(&f.ret, &case, options.timeout.max(LONG_TIMEOUT))
             .map_err(|e| {
                 format!(
                     "{e}\non a benchmark input ({}), seed {}",
@@ -522,7 +545,7 @@ pub fn bench(project: &Project, passed: &mut Passed, options: &Options) -> Resul
             Outcome::Failed(failure) => {
                 return Err(format!(
                     "{}\nfound on a benchmark input, seed {}:\n{}",
-                    describe(f.ret, &failure, options),
+                    describe(&f.ret, &failure, options),
                     options.seed,
                     show_input(f, &case)
                 ));

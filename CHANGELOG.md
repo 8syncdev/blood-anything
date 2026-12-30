@@ -29,4 +29,6 @@
 - `scan` lists the functions of a project that can be ported, and counts why the others cannot.
 - `&str` parameters. The port gets the UTF-8 bytes, and the inputs include white space outside ASCII,
   joining marks and characters of every length.
+- Functions that return a `String` or a `Vec` of numbers or bools. The port writes to a buffer and says
+  how much room the result takes.
 - `SECURITY.md` and private vulnerability reports.
