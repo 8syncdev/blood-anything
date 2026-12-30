@@ -283,6 +283,11 @@ pub fn literals(src: &str) -> Literals {
         }
     }
     let masked = mask(src);
+    for word in byte_arrays(src, &masked) {
+        if !out.words.contains(&word) {
+            out.words.push(word);
+        }
+    }
     let mut from = 0;
     for (start, token) in tokens(&masked) {
         if start < from || !token[0].is_ascii_digit() {
@@ -318,6 +323,44 @@ pub fn literals(src: &str) -> Literals {
         }
     }
     out
+}
+
+/// Arrays of byte literals, such as `[0x89, b'P', b'N', b'G']`. Longer ones are lookup tables.
+fn byte_arrays(src: &str, masked: &[u8]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut open = None;
+    for (at, &c) in masked.iter().enumerate() {
+        match c {
+            b'[' => open = Some(at + 1),
+            b']' => {
+                let Some(start) = open.take() else { continue };
+                let mut from = start;
+                let bytes: Option<Vec<u8>> = masked[start..at]
+                    .split(|&c| c == b',')
+                    .map(|part| {
+                        let item = src[from..from + part.len()].trim();
+                        from += part.len() + 1;
+                        item
+                    })
+                    .filter(|item| !item.is_empty())
+                    .map(byte)
+                    .collect();
+                out.extend(bytes.filter(|b| (2..=64).contains(&b.len())));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn byte(item: &str) -> Option<u8> {
+    match item.strip_prefix("b'") {
+        Some(quoted) => unescape(quoted.strip_suffix('\'')?).first().copied(),
+        None if item.starts_with(|c: char| c.is_ascii_digit()) => number(item)
+            .filter(|&(n, float)| n as f64 == float)
+            .and_then(|(n, _)| n.try_into().ok()),
+        None => None,
+    }
 }
 
 fn number(literal: &str) -> Option<(u64, f64)> {
