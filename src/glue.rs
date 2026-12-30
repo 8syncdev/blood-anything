@@ -112,6 +112,9 @@ fn abi_args(f: &Function) -> String {
     args.join(", ")
 }
 
+/// What `call_blood` returns instead of a trap code when the length is wrong. No trap uses it.
+pub const WRONG_LENGTH: i32 = i32::MIN;
+
 /// `fn call_blood`: one call of the port, made the same way by the harness and by the wrapper.
 /// It returns the value and the trap code; the value means nothing unless the code is 0.
 fn call(f: &Function) -> String {
@@ -138,15 +141,15 @@ fn call(f: &Function) -> String {
         _ => String::new(),
     };
     format!(
-        r#"/// The code when the port asks for more room again after it got what it asked for, or for
-/// more than `MOST` elements.
-const WRONG_LENGTH: i32 = i32::MIN;
-const MOST: u64 = 1 << 30;
+        r#"/// The code when the port asks for more room again after it got what it asked for, for more
+/// than 256 MB, or for more than there is.
+const WRONG_LENGTH: i32 = {WRONG_LENGTH};
+const MOST: u64 = (1 << 28) / size_of::<{ty}>() as u64;
 
 /// `room` is how many elements the first call may write. The port returns how many it needs.
 fn call_blood(port: port::Port, room: usize, {decls}) -> (Vec<{ty}>, i32) {{
     let mut out = vec![<{ty}>::default(); room];
-    for _ in 0..2 {{
+    for last in [false, true] {{
         // SAFETY: the pointers come from live slices, Blood writes only to `out`, which nothing
         // else refers to, and the trap code is read on the same thread before any other call.
         let (length, code) = unsafe {{
@@ -159,7 +162,8 @@ fn call_blood(port: port::Port, room: usize, {decls}) -> (Vec<{ty}>, i32) {{
             out.truncate(length as usize);
             return (out, 0);
         }}
-        if length > MOST {{
+        let more = (length as usize).saturating_sub(out.len());
+        if last || length > MOST || out.try_reserve_exact(more).is_err() {{
             break;
         }}
         out.resize(length as usize, Default::default());
@@ -321,8 +325,8 @@ fn main() {{
                         {answer}
                         let message = if code == 0 {{
                             String::new()
-                        }} else if code == i32::MIN {{
-                            "the length it returned is over the limit, or grew when it got that much room".into()
+                        }} else if code == {WRONG_LENGTH} {{
+                            "asked for more than 256 MB, or for more room again after it got what it asked for".into()
                         }} else {{
                             // SAFETY: Blood returns a NUL terminated message for this thread.
                             unsafe {{ std::ffi::CStr::from_ptr((port.trap_msg)()) }}

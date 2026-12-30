@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
 
 use crate::cases::{self, Arg, Rng};
+use crate::glue;
 use crate::project::{Project, tool_output};
 use crate::sig::{Function, Param, Ty};
 
@@ -376,6 +377,16 @@ fn describe(ret: &Param, failure: &Failure, options: &Options) -> String {
             show(ret, rust),
             show(ret, blood)
         ),
+        Failure::Trap {
+            rust,
+            code,
+            message,
+        } if *code == i64::from(glue::WRONG_LENGTH) => {
+            format!(
+                "WRONG LENGTH: Rust returned {}, Blood {message}",
+                show(ret, rust)
+            )
+        }
         Failure::Trap {
             rust,
             code,
