@@ -28,6 +28,18 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args[..] {
+        ["--help" | "-h"]
+        | [
+            "doctor" | "new" | "check" | "bench" | "gate" | "wrap",
+            "--help" | "-h",
+        ] => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        ["--version"] => {
+            println!("blood-anything {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
         ["doctor"] => doctor(),
         ["new", name, "--from", from, "--fn", function]
         | ["new", name, "--fn", function, "--from", from] => new(name, from, function),

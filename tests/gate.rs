@@ -71,6 +71,42 @@ fn refused(dir: &Path, name: &str, reason: &str) {
 }
 
 #[test]
+fn help_and_version_succeed_and_unknown_arguments_exit_2() {
+    let call = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_blood-anything"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for args in [
+        &["--help"][..],
+        &["-h"],
+        &["gate", "--help"],
+        &["new", "-h"],
+    ] {
+        let out = call(args);
+        assert_eq!(out.status.code(), Some(0), "{args:?}");
+        assert!(out.stdout.starts_with(b"usage:"), "{args:?}");
+        assert!(out.stderr.is_empty(), "{args:?}");
+    }
+    let version = call(&["--version"]);
+    assert_eq!(version.status.code(), Some(0));
+    let wanted = format!("blood-anything {}", env!("CARGO_PKG_VERSION"));
+    assert_eq!(String::from_utf8_lossy(&version.stdout).trim(), wanted);
+    for args in [
+        &["nope"][..],
+        &["nope", "--help"],
+        &["--nope"],
+        &["check", "x", "--nope", "1"],
+    ] {
+        let out = call(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        assert!(out.stderr.starts_with(b"usage:"), "{args:?}");
+    }
+}
+
+#[test]
 fn off_by_one_is_refused() {
     let dir = example("off_by_one");
     edit_port(
