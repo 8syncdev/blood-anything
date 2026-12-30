@@ -810,3 +810,155 @@ fn text_is_ported_and_an_ascii_only_port_is_refused() {
     edit_port(&dir, "words", "a == 0xc2u8", "a == 0xc1u8");
     refused(&dir, "words", "MISMATCH");
 }
+
+const LISTS: &str = "\
+/// Escapes what HTML treats as markup.
+pub fn escape(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c {
+            '<' => out.push_str(\"&lt;\"),
+            '&' => out.push_str(\"&amp;\"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+pub fn runs(out: &[i16], least: usize) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    for i in 1..=out.len() {
+        if i == out.len() || out[i] != out[from] {
+            if i - from >= least {
+                found.push(from);
+            }
+            from = i;
+        }
+    }
+    found
+}
+";
+
+const ESCAPE_PORT: &str = "\
+namespace escape
+
+fn put(mut out: [u8], at: u64, bytes: [u8]) -> u64 {
+    if at + bytes.len() <= out.len() {
+        for i in 0..bytes.len() { out[at + i] = bytes[i] }
+    }
+    at + bytes.len()
+}
+
+@export(\"ba_escape\")
+pub fn port(text: [u8], mut out: [u8]) -> u64 {
+    let at = 0u64
+    for i in 0..text.len() {
+        if text[i] == 60u8 { at = put(mut out, at, [38u8, 108u8, 116u8, 59u8]) }
+        else if text[i] == 38u8 { at = put(mut out, at, [38u8, 97u8, 109u8, 112u8, 59u8]) }
+        else { at = put(mut out, at, [text[i]]) }
+    }
+    at
+}
+";
+
+const RUNS_PORT: &str = "\
+namespace runs
+
+@export(\"ba_runs\")
+pub fn port(out: [i16], least: u64, mut result: [u64]) -> u64 {
+    let count = 0u64
+    let from = 0u64
+    for i in 1..out.len() + 1 {
+        if i == out.len() || out[i] != out[from] {
+            if i - from >= least {
+                if count < result.len() { result[count] = from }
+                count += 1
+            }
+            from = i
+        }
+    }
+    count
+}
+";
+
+/// A project with both ports of `LISTS`, gated and wrapped.
+fn lists(test: &str) -> PathBuf {
+    let dir = fresh(test);
+    fs::write(dir.join("lists.rs"), LISTS).unwrap();
+    for (name, port) in [("escape", ESCAPE_PORT), ("runs", RUNS_PORT)] {
+        let new = run(&dir, &["new", name, "--from", "lists.rs", "--fn", name]);
+        assert_eq!(new.code, Some(0), "{}", new.text);
+        let path = dir.join(format!("blood/{name}/port.blood"));
+        // The stub compiles and says how the result gets out.
+        let stub = run(&dir, &["check", name]);
+        assert!(stub.text.contains("TRAP"), "{}", stub.text);
+        assert!(fs::read_to_string(&path).unwrap().contains("the length"));
+        fs::write(path, port).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn strings_and_lists_are_returned() {
+    let dir = lists("lists");
+    for name in ["escape", "runs"] {
+        let gate = run(&dir, &["gate", name]);
+        assert_eq!(gate.code, Some(0), "{}", gate.text);
+        let wrap = run(&dir, &["wrap", name]);
+        assert_eq!(wrap.code, Some(0), "{}", wrap.text);
+    }
+    // 100 times `&` needs far more room than the input is long.
+    fs::write(
+        dir.join("main.rs"),
+        "#[path = \"blood/escape/escape_blood.rs\"] mod e;\n#[path = \"blood/runs/runs_blood.rs\"] mod r;\nfn main() {\n    assert!(e::blood_loaded() && r::blood_loaded());\n    assert_eq!(e::escape(&\"&\".repeat(100)), \"&amp;\".repeat(100));\n    print!(\"{} {:?}\", e::escape(\"a<\u{1ed9}\"), r::runs(&[5, 5, 1, 2, 2], 2));\n}\n",
+    )
+    .unwrap();
+    let built = Command::new("rustc")
+        .current_dir(&dir)
+        .args(["--edition", "2024", "main.rs", "-o", "main.exe"])
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let out = Command::new(dir.join("main.exe")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "a&lt;\u{1ed9} [0, 3]");
+}
+
+#[test]
+fn wrong_lists_are_refused() {
+    let dir = lists("wrong_lists");
+    // One element differs, then only the length.
+    edit_port(
+        &dir,
+        "runs",
+        "result[count] = from",
+        "result[count] = from + 1",
+    );
+    refused(
+        &dir,
+        "runs",
+        "MISMATCH: Rust returned [0] (length 1), Blood returned [1]",
+    );
+    edit_port(&dir, "runs", "from + 1 }", "from }");
+    edit_port(&dir, "runs", "i - from >= least", "i - from > least");
+    refused(&dir, "runs", "Blood returned [] (length 0)");
+    // Cuts the result off instead of asking for room: right only when the first guess fits.
+    edit_port(
+        &dir,
+        "escape",
+        "    }\n    at\n}\n",
+        "    }\n    if at > out.len() { return out.len() }\n    at\n}\n",
+    );
+    refused(&dir, "escape", "MISMATCH");
+    edit_port(
+        &dir,
+        "escape",
+        "{ return out.len() }",
+        "{ return out.len() + 1 }",
+    );
+    refused(&dir, "escape", "or grew when it got that much room");
+}

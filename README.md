@@ -161,7 +161,14 @@ this tool offers is a way to move one piece at a time and compare it with what y
 ## Supported
 
 Parameters: `i8` to `i64`, `u8` to `u64`, `isize`, `usize`, `f32`, `f64`, `bool`, `&[T]` of
-those, and `&str`. Return: one of those scalars. The function must be at the top level of its file.
+those, and `&str`. Return: one of those scalars, a `Vec<T>` of them, or `String`. The function must be
+at the top level of its file.
+
+A port returns a `Vec` or a `String` through one more parameter, `mut out: [T]`: it writes the result
+there and returns its length. When `out` is too short it returns the full length without writing past
+the end, and is called once more with that much room. `check` always makes the first call with no room.
+A port that asks for more again is refused by `check`, and in the wrapper falls back to Rust, as does
+a `String` that is not UTF-8.
 
 Functions, constants, tables, types, traits and macros of the same file that it uses, also
 indirectly, are taken along with every `use` of `std`. A change in one of them counts as a change
@@ -172,7 +179,7 @@ of the function. Refused, because the copy could behave differently from your ap
 - a `static` that can change between calls, and `thread_local!`. A `static` may hold numbers, `bool`,
   `char`, `&str`, and arrays, slices, tuples and `Option` of them.
 
-Refused: generics and lifetimes, `self`, `String`, `Vec`, structs, enums, tuples, `char`,
+Refused: generics and lifetimes, `self`, `String` and `Vec` parameters, structs, enums, tuples, `char`,
 `u128`/`i128`, `&mut`, no return value, no parameters, `async`, `unsafe`, `where` clauses. Ports
 cannot use `unsafe`, `std.Unsafe`, `extern`, other packages or C code.
 
