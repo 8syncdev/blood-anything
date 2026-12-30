@@ -1,6 +1,6 @@
 # blood-anything
 
-![Two grids of 2,504 dots, one dot per input. In the first, Rust and Blood agreed on every input. In the second, a port with one wrong digit is refused at input 43.](site/public/og.png)
+![A drop split into an orange and a red half, above two grids of 2,504 dots, one dot per input. In the first grid, Rust and Blood agreed on every input. In the second, a port with one wrong digit is refused at input 43.](site/public/og.png)
 
 Port one Rust function at a time to [Blood](https://github.com/anomalyco/blood), a new programming
 language from Anomaly, and refuse ports that behave differently on the inputs tried.

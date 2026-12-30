@@ -5,36 +5,53 @@ const REPO: str = "https://github.com/8syncdev/blood-anything"
 const COLUMNS: u64 = 72
 const INPUTS: u64 = 2504
 
-/// One row of round dots, drawn as a dashed line with round ends.
-priv fn dots(name: str, first: u64, count: u64, mut v: web.View<()>) {
-    if count == 0 { return }
-    let at = first
-    let left = count
-    let path = ""
-    while left > 0 {
-        let x = at % COLUMNS
-        let room = COLUMNS - x
-        let n = if left < room { left } else { room }
-        let y = at / COLUMNS * 10 + 5
-        path = "${path}M${x * 10 + 5} ${y}h${(n - 1) * 10}.01"
-        at += n
-        left -= n
-    }
-    v.el("path", class: name) { v => v.attr("d", path) }
+/// `count` round dots of one row from column `x`, drawn as a dashed line with round ends.
+priv fn dots(name: str, x: u64, y: u64, count: u64, mut v: web.View<()>) {
+    v.el("path", class: name) { v => v.attr("d", "M${x * 10 + 5} ${y * 10 + 5}h${(count - 1) * 10}.01") }
 }
 
-/// Every input of a run as one dot. `wrong` is the index that differed; the run stops there.
-priv fn plate(label: str, wrong: u64, mut v: web.View<()>) {
+/// Every input of a run as one dot, a row at a time. The two languages come in from opposite sides
+/// and turn into one light dot where they agree. The run stops at input `wrong`, which differed.
+priv fn plate(name: str, label: str, wrong: u64, mut v: web.View<()>) {
     let rows = (INPUTS + COLUMNS - 1) / COLUMNS
-    v.el("svg", class: "plate", role: "img", label: label) { v =>
+    v.el("svg", class: name, role: "img", label: label) { v =>
         v.attr("viewBox", "0 0 ${COLUMNS * 10} ${rows * 10}")
-        if wrong < INPUTS {
-            dots("same", 0, wrong, mut v)
-            dots("untried", wrong + 1, INPUTS - wrong - 1, mut v)
-            dots("wrong", wrong, 1, mut v)
-        } else {
-            dots("same", 0, INPUTS, mut v)
+        let y = 0u64
+        while y < rows {
+            let first = y * COLUMNS
+            let left = INPUTS - first
+            let n = if left < COLUMNS { left } else { COLUMNS }
+            if first + n <= wrong {
+                v.el("g") { v =>
+                    dots("rust", 0, y, n, mut v)
+                    dots("blood", 0, y, n, mut v)
+                }
+            } else if first > wrong {
+                dots("untried", 0, y, n, mut v)
+            } else {
+                let x = wrong - first
+                dots("untried", x + 1, y, n - x - 1, mut v)
+                dots("same", 0, y, x, mut v)
+                v.el("circle", class: "ring") { v =>
+                    v.attr("cx", "${x * 10 + 5}")
+                    v.attr("cy", "${y * 10 + 5}")
+                    v.attr("r", "24")
+                }
+                dots("rust", x, y, 1, mut v)
+                dots("blood", x, y, 1, mut v)
+            }
+            y += 1
         }
+    }
+}
+
+/// The mark: a drop of two halves that no longer fit.
+priv fn mark(mut v: web.View<()>) {
+    v.el("svg", class: "mark") { v =>
+        v.attr("viewBox", "0 0 64 64")
+        v.attr("aria-hidden", "true")
+        v.el("path", class: "rust") { v => v.attr("d", "M31 1 10 33 9 43 14 52 24 57 31 45 21 39 33 24Z") }
+        v.el("path", class: "blood") { v => v.attr("d", "M35 7 37 26 27 37 37 43 29 63 43 61 53 53 55 42 53 34Z") }
     }
 }
 
@@ -55,7 +72,10 @@ priv fn limit(what: str, more: str, mut v: web.View<()>) {
 
 priv fn page(mut v: web.View<()>) {
     v.header(class: "top") { v =>
-        v.link("./", class: "name") { v => v.text("blood-anything") }
+        v.link("./", class: "name") { v =>
+            mark(mut v)
+            v.text("blood-anything")
+        }
         v.nav { v =>
             v.link("#start") { v => v.text("Start") }
             v.link("#limits") { v => v.text("Limits") }
@@ -65,7 +85,13 @@ priv fn page(mut v: web.View<()>) {
     v.main { v =>
         v.section(class: "hero") { v =>
             v.div(class: "say") { v =>
-                v.h1 { v => v.text("Port one Rust function to Blood. Catch the answer that changed.") }
+                v.h1 { v =>
+                    v.text("Port one Rust function to Blood. Catch the answer that ")
+                    v.span(class: "slip") { v =>
+                        v.attr("data-text", "changed.")
+                        v.text("changed.")
+                    }
+                }
                 v.p(class: "lead") { v =>
                     v.link("https://github.com/anomalyco/blood") { v => v.text("Blood") }
                     v.text(" is a new programming language from Anomaly. blood-anything runs your Rust function and its Blood port on the same inputs and compares the results bit for bit. If one differs, the port is refused.")
@@ -76,14 +102,20 @@ priv fn page(mut v: web.View<()>) {
                 }
             }
             v.el("figure") { v =>
-                plate("2504 dots, all filled: both sides agreed on every input.", INPUTS, mut v)
+                v.p(class: "tally") { v =>
+                    v.attr("aria-hidden", "true")
+                    v.span(class: "rust") { v => v.text("Rust") }
+                    v.span(class: "count") { _v => () }
+                    v.span(class: "blood") { v => v.text("Blood") }
+                }
+                plate("plate run", "2504 dots, all light: both sides agreed on every input.", INPUTS, mut v)
                 v.el("figcaption") { v => v.text("The example port. Each dot is one input, and Rust and Blood agreed on all 2,504.") }
             }
         }
 
         v.section(class: "break") { v =>
             v.el("figure") { v =>
-                plate("43 filled dots, one red dot, and 2460 empty dots that were never tried.", 43, mut v)
+                plate("plate stop", "43 light dots, then an orange dot and a red dot that do not meet, then 2460 dim dots that were never tried.", 43, mut v)
                 v.el("figcaption") { v => v.text("The same port with one digit changed. The run stops at input 43, counting from 0.") }
             }
             v.div(class: "say") { v =>
@@ -165,9 +197,9 @@ priv fn page(mut v: web.View<()>) {
     }
     v.footer { v =>
         v.p { v =>
-            v.text("This page is one HTML file and one stylesheet written by a Blood program with ")
+            v.text("A Blood program wrote this page with ")
             v.link("https://github.com/anomalyco/blood-web") { v => v.text("blood-web") }
-            v.text(". It has no JavaScript and sets no cookies.")
+            v.text(". It runs no JavaScript and sets no cookies.")
         }
         v.p { v =>
             v.link("https://github.com/sponsors/8syncdev") { v => v.text("Sponsor the maintainer") }
@@ -187,15 +219,26 @@ priv fn build() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails {
         title: "blood-anything: port Rust functions to Blood and compare",
         description: "Blood is a new programming language. This tool runs a Rust function and its Blood port on the same inputs, compares the results bit for bit, and refuses the port if one differs.",
         canonical: site.canonical("/"),
-        icons: web.Icons { svg: site.url("/favicon.svg") },
-        color_scheme: "light dark",
-        theme_color: "#dcebe6",
+        icons: web.Icons { svg: site.url("/favicon.svg"), apple: site.url("/icon-180.png") },
+        color_scheme: "dark",
+        theme_color: "#0c0708",
         styles: [css],
         social: web.Social {
             card: .LargeImage,
             site_name: "blood-anything",
             image: site.canonical("/og.png"),
+            image_width: 1200u32,
+            image_height: 630u32,
+            image_alt: "Two grids of dots. Rust and Blood agree on all 2,504 inputs, then a port with one wrong digit is refused at input 43.",
         },
+        // GitHub Pages cannot send headers, so the policy is in the page. It allows no script at all.
+        more: [web.Head.Tag {
+            kind: "meta",
+            attrs: [
+                ("http-equiv", "Content-Security-Policy"),
+                ("content", "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"),
+            ],
+        }],
     }
     site.add_page("/", head) { v => page(mut v) }
     site.add_raw(".nojekyll", "")
