@@ -1,0 +1,11 @@
+/// The project page: plain HTML and CSS written by a Blood program, no JavaScript.
+Package {
+    name: "site"
+    src: "."
+    entry: "site.main"
+    caps: [.Fs, .Stdio, .Env]
+    deps: [
+        Dep { name: "web", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "7455e0ebf55a8fe4691380ed100dc1eef2054687", path: "pkg/web" } }
+        Dep { name: "web.build", caps: [.Fs, .Stdio], source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "7455e0ebf55a8fe4691380ed100dc1eef2054687", path: "pkg/web/build" } }
+    ]
+}
