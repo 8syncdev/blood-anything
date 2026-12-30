@@ -167,7 +167,7 @@ at the top level of its file.
 A port returns a `Vec` or a `String` through one more parameter, `mut out: [T]`: it writes the result
 there and returns its length. When `out` is too short it returns the full length without writing past
 the end, and is called once more with that much room. `check` always makes the first call with no room.
-A port that asks for more again is refused by `check`, and in the wrapper falls back to Rust, as does
+A port that asks for more again, or for more than 256 MB, is refused by `check`, and in the wrapper falls back to Rust, as does
 a `String` that is not UTF-8.
 
 Functions, constants, tables, types, traits and macros of the same file that it uses, also

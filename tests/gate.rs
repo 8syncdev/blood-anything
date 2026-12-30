@@ -946,6 +946,19 @@ fn wrong_lists_are_refused() {
     edit_port(&dir, "runs", "from + 1 }", "from }");
     edit_port(&dir, "runs", "i - from >= least", "i - from > least");
     refused(&dir, "runs", "Blood returned [] (length 0)");
+    // Far too long: refused at once, not after filling 8 GB.
+    edit_port(
+        &dir,
+        "runs",
+        "    count\n}",
+        "    if count == 1 { return 1073741824u64 }\n    count\n}",
+    );
+    edit_port(&dir, "runs", "i - from > least", "i - from >= least");
+    refused(
+        &dir,
+        "runs",
+        "WRONG LENGTH: Rust returned [0] (length 1), Blood asked for more than 256 MB",
+    );
     // Cuts the result off instead of asking for room: right only when the first guess fits.
     edit_port(
         &dir,
@@ -960,5 +973,5 @@ fn wrong_lists_are_refused() {
         "{ return out.len() }",
         "{ return out.len() + 1 }",
     );
-    refused(&dir, "escape", "or grew when it got that much room");
+    refused(&dir, "escape", "WRONG LENGTH: Rust returned");
 }
