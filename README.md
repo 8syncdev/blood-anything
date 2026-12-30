@@ -94,6 +94,9 @@ The port runs in your process with your rights.
 - **Long slices:** 65536 and 131072 elements, filled with the largest value of the type, then the
   smallest (`false`, `0` or the most negative), then random bits over the whole range. Integer
   scalars are 1/16 of the length, then the length. Each of these gets at least 30 seconds.
+- **Text:** always valid UTF-8, from characters of 1 to 4 bytes: white space outside ASCII, joining
+  marks, letters whose upper or lower case has another length, digits, signs and quotes. Long texts
+  fill the same lengths in bytes.
 
 `bench` times 4096 and 65536 element slices with ordinary values only: integers from -100 to 100
 (0 to 200 if unsigned), floats from -1 to 1.
@@ -157,8 +160,8 @@ this tool offers is a way to move one piece at a time and compare it with what y
 
 ## Supported
 
-Parameters: `i8` to `i64`, `u8` to `u64`, `isize`, `usize`, `f32`, `f64`, `bool`, and `&[T]` of
-those. Return: one of those scalars. The function must be at the top level of its file.
+Parameters: `i8` to `i64`, `u8` to `u64`, `isize`, `usize`, `f32`, `f64`, `bool`, `&[T]` of
+those, and `&str`. Return: one of those scalars. The function must be at the top level of its file.
 
 Functions, constants, tables, types, traits and macros of the same file that it uses, also
 indirectly, are taken along with every `use` of `std`. A change in one of them counts as a change
@@ -169,7 +172,7 @@ of the function. Refused, because the copy could behave differently from your ap
 - a `static` that can change between calls, and `thread_local!`. A `static` may hold numbers, `bool`,
   `char`, `&str`, and arrays, slices, tuples and `Option` of them.
 
-Refused: generics and lifetimes, `self`, `&str`, `String`, `Vec`, structs, enums, tuples, `char`,
+Refused: generics and lifetimes, `self`, `String`, `Vec`, structs, enums, tuples, `char`,
 `u128`/`i128`, `&mut`, no return value, no parameters, `async`, `unsafe`, `where` clauses. Ports
 cannot use `unsafe`, `std.Unsafe`, `extern`, other packages or C code.
 

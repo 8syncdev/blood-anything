@@ -732,3 +732,81 @@ fn a_function_with_helpers_is_gated_and_follows_changes_in_them() {
     fs::copy(dir.join("crc.rs"), dir.join("blood/crc/original.rs")).unwrap();
     refused(&dir, "crc", "MISMATCH");
 }
+
+const WORDS: &str = "\
+pub fn words(text: &str, least: usize) -> usize {
+    text.split_whitespace().filter(|w| w.len() >= least).count()
+}
+";
+
+/// Splits on every white space character of Unicode, by its UTF-8 bytes.
+const WORDS_PORT: &str = "\
+namespace words
+
+fn space(t: [u8], i: u64) -> u64 {
+    let a = t[i]
+    if a == 32u8 || (a >= 9u8 && a <= 13u8) { return 1 }
+    if i + 1 < t.len() && a == 0xc2u8 && (t[i + 1] == 0x85u8 || t[i + 1] == 0xa0u8) { return 2 }
+    if i + 2 >= t.len() { return 0 }
+    let b = t[i + 1]
+    let c = t[i + 2]
+    if a == 0xe1u8 && b == 0x9au8 && c == 0x80u8 { return 3 }
+    if a == 0xe2u8 && b == 0x80u8 && ((c >= 0x80u8 && c <= 0x8au8) || c == 0xa8u8 || c == 0xa9u8 || c == 0xafu8) { return 3 }
+    if a == 0xe2u8 && b == 0x81u8 && c == 0x9fu8 { return 3 }
+    if a == 0xe3u8 && b == 0x80u8 && c == 0x80u8 { return 3 }
+    0
+}
+
+@export(\"ba_words\")
+pub fn port(text: [u8], least: u64) -> u64 {
+    let count = 0u64
+    let long = 0u64
+    let skip = 0u64
+    for i in 0..text.len() {
+        if skip > 0 { skip -= 1 } else {
+            let gap = space(text, i)
+            if gap > 0 {
+                if long > 0 && long >= least { count += 1 }
+                long = 0
+                skip = gap - 1
+            } else { long += 1 }
+        }
+    }
+    if long > 0 && long >= least { count += 1 }
+    count
+}
+";
+
+#[test]
+fn text_is_ported_and_an_ascii_only_port_is_refused() {
+    let dir = fresh("text");
+    fs::write(dir.join("words.rs"), WORDS).unwrap();
+    let new = run(
+        &dir,
+        &["new", "words", "--from", "words.rs", "--fn", "words"],
+    );
+    assert_eq!(new.code, Some(0), "{}", new.text);
+    fs::write(dir.join("blood/words/port.blood"), WORDS_PORT).unwrap();
+    let gate = run(&dir, &["gate", "words"]);
+    assert_eq!(gate.code, Some(0), "{}", gate.text);
+    let wrap = run(&dir, &["wrap", "words"]);
+    assert_eq!(wrap.code, Some(0), "{}", wrap.text);
+
+    // The wrapper takes a `&str` and gives the answer of the original.
+    fs::write(
+        dir.join("main.rs"),
+        "#[path = \"blood/words/words_blood.rs\"] mod w;\nfn main() { assert!(w::blood_loaded()); print!(\"{}\", w::words(\"M\u{1ed9}t\u{3000}hai  ba\", 3)); }\n",
+    )
+    .unwrap();
+    let built = Command::new("rustc")
+        .current_dir(&dir)
+        .args(["--edition", "2024", "main.rs", "-o", "main.exe"])
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let out = Command::new(dir.join("main.exe")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "2");
+
+    edit_port(&dir, "words", "a == 0xc2u8", "a == 0xc1u8");
+    refused(&dir, "words", "MISMATCH");
+}

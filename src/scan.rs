@@ -139,8 +139,8 @@ mod tests {
             "a.rs",
             "const K: u8 = 1;
 fn a(x: u8) -> u8 { x + K }
-fn b(x: &str) -> u8 { 0 }
-fn c(y: &str, z: String) -> u8 { 0 }
+fn b(x: &Path) -> u8 { 0 }
+fn c(y: &Path, z: String) -> u8 { 0 }
 impl S { fn d(&self) {} fn e(f: fn(u8) -> u8) {} }
 #[cfg(test)] mod t { fn g() {} }
 ",
@@ -151,7 +151,7 @@ impl S { fn d(&self) {} fn e(f: fn(u8) -> u8) {} }
         assert_eq!(f.signature(), "a(x: u8) -> u8");
         assert_eq!(
             scan.refused,
-            BTreeMap::from([("parameter type `&str`".into(), 2)])
+            BTreeMap::from([("parameter type `&Path`".into(), 2)])
         );
         assert_eq!(scan.nested, 2);
     }

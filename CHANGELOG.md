@@ -27,4 +27,6 @@
 - `new` refuses a function whose copy could behave differently: names hidden behind `use ..::*` or a
   macro, `cfg` and other build-time macros, and every `static` that can change between calls.
 - `scan` lists the functions of a project that can be ported, and counts why the others cannot.
+- `&str` parameters. The port gets the UTF-8 bytes, and the inputs include white space outside ASCII,
+  joining marks and characters of every length.
 - `SECURITY.md` and private vulnerability reports.

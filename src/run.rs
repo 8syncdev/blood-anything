@@ -226,6 +226,12 @@ fn show_input(f: &Function, case: &[Arg]) -> String {
         .zip(case)
         .map(|(p, a)| match a {
             Arg::One(v) => format!("  {} = {}\n", p.name, show_value(p.ty, *v)),
+            Arg::Many(v) if p.text => {
+                let text = cases::text(v);
+                let shown: String = text.chars().take(80).collect();
+                let more = if shown.len() < text.len() { ".." } else { "" };
+                format!("  {} = {shown:?}{more} ({} bytes)\n", p.name, v.len())
+            }
             Arg::Many(v) => {
                 let shown: Vec<String> = v.iter().take(32).map(|&v| show_value(p.ty, v)).collect();
                 let more = if v.len() > 32 { ", .." } else { "" };
@@ -248,6 +254,7 @@ fn shape(f: &Function, case: &[Arg]) -> String {
         .zip(case)
         .map(|(p, a)| match a {
             Arg::One(v) => format!("{} = {}", p.name, show_value(p.ty, *v)),
+            Arg::Many(v) if p.text => format!("{}: {} bytes", p.name, v.len()),
             Arg::Many(v) => format!("{}: {} elements", p.name, v.len()),
         })
         .collect();
@@ -478,7 +485,9 @@ fn bench_inputs(f: &Function, seed: u64) -> Vec<Vec<Arg>> {
                             }
                         }
                     };
-                    if p.slice {
+                    if p.text {
+                        cases::prose(len as usize)
+                    } else if p.slice {
                         Arg::Many((0..len).map(|_| value()).collect())
                     } else if slices && !p.ty.is_float() && p.ty != Ty::Bool {
                         let max = u64::MAX >> (64 - p.ty.bits() + p.ty.is_signed() as u32);
