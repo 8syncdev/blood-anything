@@ -109,12 +109,12 @@ pub struct Function {
     pub name: String,
     pub params: Vec<Param>,
     pub ret: Ty,
-    /// From the `fn` keyword to the closing brace.
+    /// The function from its `fn` keyword, and the items of the file it needs, in file order.
     pub text: String,
 }
 
 /// Blanks comments and string/char contents, keeping every byte offset.
-fn mask(src: &str) -> Vec<u8> {
+pub fn mask(src: &str) -> Vec<u8> {
     let s = src.as_bytes();
     let mut out = s.to_vec();
     let ident = |c: u8| c == b'_' || c.is_ascii_alphanumeric();
@@ -213,150 +213,488 @@ fn tokens(masked: &[u8]) -> Vec<(usize, &[u8])> {
     out
 }
 
-/// Reads the top-level function `name`. Anything outside the supported shapes is an error.
-pub fn find(src: &str, name: &str) -> Result<Function, String> {
-    let masked = mask(src);
-    let toks = tokens(&masked);
-    let mut depth = 0i32;
-    let mut found = Vec::new();
-    for (k, (_, t)) in toks.iter().enumerate() {
+/// Why a function cannot be ported: `kind` is the same for every function with that obstacle.
+#[derive(Debug)]
+pub struct Refusal {
+    pub kind: String,
+    pub text: String,
+}
+
+fn refusal(kind: impl Into<String>, text: impl Into<String>) -> Refusal {
+    Refusal {
+        kind: kind.into(),
+        text: text.into(),
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(text: &str) -> Self {
+        refusal(text, text)
+    }
+}
+
+impl From<Refusal> for String {
+    fn from(refusal: Refusal) -> Self {
+        refusal.text
+    }
+}
+
+/// One item at the top level of a file. The indexes point into the tokens.
+struct Item<'a> {
+    /// `fn`, `struct`, `use`, ...; whatever comes first for a macro call.
+    kind: &'a [u8],
+    /// Empty when the item has no name. For an `impl`, the type it is for.
+    name: &'a [u8],
+    /// The trait of an `impl Trait for Type`.
+    of_trait: &'a [u8],
+    /// The first attribute, the keyword and the last token.
+    first: usize,
+    key: usize,
+    last: usize,
+    test_only: bool,
+}
+
+/// The bracket that closes the one at `open`, or the last token.
+fn closing(toks: &[(usize, &[u8])], open: usize) -> usize {
+    let mut depth = 0;
+    for (i, (_, t)) in toks.iter().enumerate().skip(open) {
         match *t {
-            b"{" => depth += 1,
-            b"}" => depth -= 1,
-            b"fn" if depth == 0 && toks.get(k + 1).is_some_and(|n| n.1 == name.as_bytes()) => {
-                found.push(k)
-            }
-            _ => {}
-        }
-    }
-    let k = match found[..] {
-        [k] => k,
-        [] => {
-            return Err(format!(
-                "no top-level `fn {name}` found (methods and functions inside `mod` or `impl` are not supported)"
-            ));
-        }
-        _ => return Err(format!("more than one top-level `fn {name}`")),
-    };
-    for (_, t) in toks[..k].iter().rev().take(4) {
-        match *t {
-            b"async" | b"unsafe" => {
-                return Err(format!(
-                    "`{}` functions are not supported",
-                    String::from_utf8_lossy(t)
-                ));
-            }
-            b";" | b"}" | b"]" => break,
-            _ => {}
-        }
-    }
-    let punct = |i: usize, p: &[u8]| toks.get(i).is_some_and(|t| t.1 == p);
-    if punct(k + 2, b"<") {
-        return Err("generic functions and lifetime parameters are not supported".into());
-    }
-    if !punct(k + 2, b"(") {
-        return Err("cannot read the parameter list".into());
-    }
-    let mut parens = 0;
-    let mut close = None;
-    for (i, (_, t)) in toks.iter().enumerate().skip(k + 2) {
-        match *t {
-            b"(" => parens += 1,
-            b")" => {
-                parens -= 1;
-                if parens == 0 {
-                    close = Some(i);
-                    break;
+            b"(" | b"[" | b"{" => depth += 1,
+            b")" | b"]" | b"}" => {
+                depth -= 1;
+                if depth <= 0 {
+                    return i;
                 }
             }
             _ => {}
         }
     }
-    let close = close.ok_or("unclosed parameter list")?;
-    let open_body = (close..toks.len())
-        .find(|&i| toks[i].1 == b"{")
-        .ok_or("the function has no body")?;
-    let text_of = |from: usize, to: usize| {
-        String::from_utf8_lossy(&masked[from..to])
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
+    toks.len().saturating_sub(1)
+}
 
-    let mut params = Vec::new();
-    for raw in text_of(toks[k + 2].0 + 1, toks[close].0).split(',') {
-        let raw = raw.trim();
-        if raw.is_empty() {
-            continue;
+fn is_name(token: &[u8]) -> bool {
+    token
+        .first()
+        .is_some_and(|&c| c == b'_' || c.is_ascii_alphabetic() || c >= 0x80)
+}
+
+/// The last name of the path in an `impl` header that starts at `i`: `Bar` in `&'a foo::Bar<T>`.
+fn path_name<'a>(toks: &[(usize, &'a [u8])], mut i: usize) -> &'a [u8] {
+    let mut name: &[u8] = b"";
+    while let Some((_, t)) = toks.get(i) {
+        match *t {
+            b"\'" => i += 1,
+            b"&" | b"mut" | b"dyn" | b":" | b"[" | b"(" => {}
+            b"for" | b"where" => break,
+            t if is_name(t) => name = t,
+            _ => break,
         }
-        let Some((pattern, ty)) = raw.split_once(':') else {
-            return Err(format!(
-                "parameter `{raw}` is not supported (`self` and patterns are refused)"
-            ));
-        };
-        let pattern = pattern.trim();
-        let pname = pattern.strip_prefix("mut ").unwrap_or(pattern);
-        if pname.is_empty()
-            || pname == "_"
-            || !pname
-                .bytes()
-                .all(|c| c == b'_' || c.is_ascii_alphanumeric())
-        {
-            return Err(format!(
-                "parameter pattern `{pattern}` is not supported, use a plain name"
-            ));
+        i += 1;
+    }
+    name
+}
+
+fn items<'a>(toks: &[(usize, &'a [u8])]) -> Vec<Item<'a>> {
+    let at = |i: usize| toks.get(i).map_or(&b""[..], |t| t.1);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < toks.len() {
+        let mut first = i;
+        let mut test_only = false;
+        while at(i) == b"#" {
+            let inner = at(i + 1) == b"!";
+            let open = i + 1 + usize::from(inner);
+            let close = closing(toks, open);
+            let words = toks[open..=close].iter().map(|t| t.1);
+            test_only |= words.eq([&b"["[..], b"cfg", b"(", b"test", b")", b"]"]);
+            i = close + 1;
+            // `#![..]` belongs to the file, not to the next item.
+            if inner {
+                first = i;
+            }
         }
-        let compact: String = ty.split_whitespace().collect();
-        let (inner, slice) = match compact.strip_prefix("&[").and_then(|t| t.strip_suffix(']')) {
-            Some(inner) => (inner, true),
-            None => (compact.as_str(), false),
-        };
-        let ty = Ty::parse(inner).ok_or_else(|| {
-            format!(
-                "parameter `{pname}` has unsupported type `{}` (supported: integers, floats, bool, `&[T]` of those)",
-                ty.trim()
-            )
-        })?;
-        params.push(Param {
-            name: pname.to_string(),
-            ty,
-            slice,
-        });
-    }
-    if params.is_empty() {
-        return Err("a function with no parameters has no inputs to compare".into());
-    }
-
-    let tail = text_of(toks[close].0 + 1, toks[open_body].0);
-    let Some(ret) = tail.strip_prefix("->") else {
-        return Err("the function must return a scalar, and `where` clauses are refused".into());
-    };
-    let ret = Ty::parse(ret.trim()).ok_or_else(|| {
-        format!(
-            "unsupported return type `{}` (only integer, float and bool scalars)",
-            ret.trim()
-        )
-    })?;
-
-    let mut braces = 0;
-    let end = toks[open_body..]
-        .iter()
-        .find(|(_, t)| {
-            match *t {
-                b"{" => braces += 1,
-                b"}" => braces -= 1,
+        // Skip what may stand before the keyword.
+        loop {
+            match at(i) {
+                b"pub" if at(i + 1) == b"(" => i = closing(toks, i + 1) + 1,
+                b"pub" | b"unsafe" | b"async" => i += 1,
+                b"const" | b"extern"
+                    if matches!(at(i + 1), b"fn" | b"unsafe" | b"async" | b"extern") =>
+                {
+                    i += 1
+                }
+                _ => break,
+            }
+        }
+        if i >= toks.len() {
+            break;
+        }
+        let (key, kind) = (i, at(i));
+        let to_semicolon = matches!(kind, b"const" | b"static" | b"use" | b"type");
+        let mut last = key;
+        loop {
+            match at(last) {
+                b"(" | b"[" | b"{" => {
+                    let block = at(last) == b"{";
+                    last = closing(toks, last);
+                    if block && !to_semicolon {
+                        break;
+                    }
+                }
+                b";" => break,
                 _ => {}
             }
-            braces == 0
+            if last + 1 >= toks.len() {
+                break;
+            }
+            last += 1;
+        }
+        let (mut name, mut of_trait): (&[u8], &[u8]) = (b"", b"");
+        match kind {
+            b"fn" | b"struct" | b"enum" | b"union" | b"trait" | b"mod" | b"type" | b"const" => {
+                name = at(key + 1)
+            }
+            b"static" => name = at(key + 1 + usize::from(at(key + 1) == b"mut")),
+            b"macro_rules" => name = at(key + 2),
+            b"impl" => {
+                let mut head = key + 1;
+                if at(head) == b"<" {
+                    let mut depth = 0;
+                    while head < last {
+                        match at(head) {
+                            b"<" => depth += 1,
+                            // The arrow in `F: Fn() -> T` closes nothing.
+                            b">" if at(head - 1) != b"-" => depth -= 1,
+                            _ => {}
+                        }
+                        head += 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                }
+                let body = (head..last).find(|&i| at(i) == b"{").unwrap_or(last);
+                match (head..body).find(|&i| at(i) == b"for" && at(i + 1) != b"<") {
+                    Some(i) => (of_trait, name) = (path_name(toks, head), path_name(toks, i + 1)),
+                    None => name = path_name(toks, head),
+                }
+            }
+            _ => {}
+        }
+        out.push(Item {
+            kind,
+            name,
+            of_trait,
+            first,
+            key,
+            last,
+            test_only,
+        });
+        i = last + 1;
+    }
+    out
+}
+
+/// The path a `use` starts with, and the names it brings into scope. A glob brings none.
+fn imports<'a>(toks: &[(usize, &'a [u8])], item: &Item) -> (&'a [u8], Vec<&'a [u8]>) {
+    let path = &toks[item.key + 1..=item.last];
+    let root = path.iter().find(|t| is_name(t.1)).map_or(&b""[..], |t| t.1);
+    let mut names = Vec::new();
+    // The segment before each open brace: what `self` inside it means.
+    let mut parents: Vec<&[u8]> = Vec::new();
+    for (i, (_, t)) in path.iter().enumerate() {
+        match *t {
+            b"{" => parents.push(if i >= 3 { path[i - 3].1 } else { b"" }),
+            b"}" => {
+                parents.pop();
+            }
+            t if is_name(t)
+                && path
+                    .get(i + 1)
+                    .is_none_or(|n| matches!(n.1, b"," | b"}" | b";")) =>
+            {
+                names.push(match t {
+                    b"self" => parents.last().copied().unwrap_or(b""),
+                    t => t,
+                })
+            }
+            _ => {}
+        }
+    }
+    (root, names)
+}
+
+/// Type names that let a `static` change between calls.
+fn keeps_state(token: &[u8]) -> bool {
+    token == b"mut"
+        || token.starts_with(b"Atomic")
+        || [&b"Mutex"[..], b"RwLock", b"Lock", b"Cell", b"Once"]
+            .iter()
+            .any(|end| token.ends_with(end))
+}
+
+/// A Rust file split into its top-level items.
+pub struct Source<'a> {
+    src: &'a str,
+    masked: &'a [u8],
+    toks: Vec<(usize, &'a [u8])>,
+    items: Vec<Item<'a>>,
+}
+
+impl<'a> Source<'a> {
+    /// `masked` is what [`mask`] made of `src`.
+    pub fn new(src: &'a str, masked: &'a [u8]) -> Self {
+        let toks = tokens(masked);
+        let items = items(&toks);
+        Source {
+            src,
+            masked,
+            toks,
+            items,
+        }
+    }
+
+    fn at(&self, i: usize) -> &'a [u8] {
+        self.toks.get(i).map_or(b"", |t| t.1)
+    }
+
+    /// The source of an item with its attributes.
+    fn text(&self, from: usize, last: usize) -> &'a str {
+        let (start, token) = self.toks[last];
+        &self.src[self.toks[from].0..start + token.len()]
+    }
+
+    /// Indexes of `target` and of every item in this file that it needs, in file order.
+    fn needed(&self, target: usize) -> Result<Vec<usize>, Refusal> {
+        let mut wanted = vec![false; self.items.len()];
+        wanted[target] = true;
+        let mut open = vec![target];
+        let mut words: Vec<&[u8]> = Vec::new();
+        while let Some(index) = open.pop() {
+            let item = &self.items[index];
+            let shown = String::from_utf8_lossy(item.name);
+            if item.kind == b"mod" && self.at(item.last) != b"}" {
+                return Err(refusal(
+                    "uses code from another file",
+                    format!("it needs `mod {shown}`, which is in another file"),
+                ));
+            }
+            if item.kind == b"static"
+                && (item.key..item.last)
+                    .take_while(|&i| self.at(i) != b"=")
+                    .any(|i| keeps_state(self.at(i)))
+            {
+                return Err(refusal(
+                    "uses a `static` that can change",
+                    format!("it needs `static {shown}`, which can change between calls"),
+                ));
+            }
+            // Only the function itself loses its attributes and visibility.
+            let start = if index == target {
+                item.key
+            } else {
+                item.first
+            };
+            for i in start..=item.last {
+                let word = self.at(i);
+                if !is_name(word) {
+                    continue;
+                }
+                let before = |n: usize| i.checked_sub(n).map_or(&b""[..], |i| self.at(i));
+                let visibility = before(1) == b"(" && self.at(i + 1) == b")";
+                if (word == b"crate" || word == b"super" && item.kind != b"mod") && !visibility {
+                    let path = String::from_utf8_lossy(word);
+                    return Err(refusal(
+                        "uses code from another file",
+                        format!("it uses `{path}::`, which is outside this file"),
+                    ));
+                }
+                // `x.name` is a field or method and `T::name` belongs to `T`; `..name` is a range.
+                let member = before(1) == b"." && before(2) != b"."
+                    || before(1) == b":" && before(2) == b":" && before(3) != b"self";
+                if member {
+                    continue;
+                }
+                words.push(word);
+                for (n, other) in self.items.iter().enumerate() {
+                    if !wanted[n]
+                        && !other.test_only
+                        && other.kind != b"use"
+                        && (other.name == word || other.of_trait == word)
+                    {
+                        wanted[n] = true;
+                        open.push(n);
+                    }
+                }
+            }
+        }
+        for (n, item) in self.items.iter().enumerate() {
+            if item.kind != b"use" || item.test_only {
+                continue;
+            }
+            let (root, names) = imports(&self.toks, item);
+            match root {
+                // All of them: a trait is needed for its methods without being named.
+                b"std" | b"core" | b"alloc" => wanted[n] = true,
+                _ => {
+                    if let Some(name) = names.iter().find(|n| words.contains(n)) {
+                        let (name, root) =
+                            (String::from_utf8_lossy(name), String::from_utf8_lossy(root));
+                        return Err(refusal(
+                            "uses code from another file",
+                            format!("it uses `{name}` from `{root}`, which is outside this file"),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok((0..wanted.len()).filter(|&n| wanted[n]).collect())
+    }
+
+    /// Reads the top-level function `name`. Anything outside the supported shapes is refused.
+    pub fn function(&self, name: &str) -> Result<Function, Refusal> {
+        let mut found = (0..self.items.len()).filter(|&n| {
+            let item = &self.items[n];
+            item.kind == b"fn" && !item.test_only && item.name == name.as_bytes()
+        });
+        let target = found.next().ok_or_else(|| {
+            refusal(
+                "not at the top level",
+                format!("no top-level `fn {name}` found (methods and functions inside `mod` or `impl` are not supported)"),
+            )
+        })?;
+        if found.next().is_some() {
+            return Err(refusal(
+                "defined more than once",
+                format!("more than one top-level `fn {name}`"),
+            ));
+        }
+        let Item {
+            first, key, last, ..
+        } = self.items[target];
+        for i in first..key {
+            if let word @ (b"async" | b"unsafe") = self.at(i) {
+                let text = format!(
+                    "`{}` functions are not supported",
+                    String::from_utf8_lossy(word)
+                );
+                return Err(refusal(text.clone(), text));
+            }
+        }
+        let (params, ret) = self.signature(key)?;
+        let mut text = String::new();
+        for n in self.needed(target)? {
+            let item = &self.items[n];
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            if n == target {
+                text.push_str(self.text(key, last));
+            } else {
+                text.push_str(self.text(item.first, item.last));
+            }
+        }
+        Ok(Function {
+            name: name.to_string(),
+            params,
+            ret,
+            text,
         })
-        .ok_or("unclosed function body")?
-        .0;
-    Ok(Function {
-        name: name.to_string(),
-        params,
-        ret,
-        text: src[toks[k].0..=end].to_string(),
-    })
+    }
+
+    /// Parameters and return type of the `fn` at token `k`.
+    fn signature(&self, k: usize) -> Result<(Vec<Param>, Ty), Refusal> {
+        let (toks, masked) = (&self.toks, self.masked);
+        let punct = |i: usize, p: &[u8]| toks.get(i).is_some_and(|t| t.1 == p);
+        if punct(k + 2, b"<") {
+            return Err("generic functions and lifetime parameters are not supported".into());
+        }
+        if !punct(k + 2, b"(") {
+            return Err("cannot read the parameter list".into());
+        }
+        let close = closing(toks, k + 2);
+        let open_body = (close..toks.len())
+            .find(|&i| toks[i].1 == b"{")
+            .ok_or("the function has no body")?;
+        let text_of = |from: usize, to: usize| {
+            String::from_utf8_lossy(&masked[from..to])
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+
+        let mut params = Vec::new();
+        for raw in text_of(toks[k + 2].0 + 1, toks[close].0).split(',') {
+            let raw = raw.trim();
+            if raw.is_empty() {
+                continue;
+            }
+            let Some((pattern, ty)) = raw.split_once(':') else {
+                return Err(refusal(
+                    "a parameter without a type",
+                    format!("parameter `{raw}` is not supported (`self` and patterns are refused)"),
+                ));
+            };
+            let pattern = pattern.trim();
+            let pname = pattern.strip_prefix("mut ").unwrap_or(pattern);
+            if pname.is_empty()
+                || pname == "_"
+                || !pname
+                    .bytes()
+                    .all(|c| c == b'_' || c.is_ascii_alphanumeric())
+            {
+                return Err(refusal(
+                    "a pattern as parameter",
+                    format!("parameter pattern `{pattern}` is not supported, use a plain name"),
+                ));
+            }
+            let compact: String = ty.split_whitespace().collect();
+            let (inner, slice) = match compact.strip_prefix("&[").and_then(|t| t.strip_suffix(']'))
+            {
+                Some(inner) => (inner, true),
+                None => (compact.as_str(), false),
+            };
+            let ty = Ty::parse(inner).ok_or_else(|| {
+                refusal(
+                    format!("parameter type `{}`", ty.trim()),
+                    format!(
+                        "parameter `{pname}` has unsupported type `{}` (supported: integers, floats, bool, `&[T]` of those)",
+                        ty.trim()
+                    ),
+                )
+            })?;
+            params.push(Param {
+                name: pname.to_string(),
+                ty,
+                slice,
+            });
+        }
+        if params.is_empty() {
+            return Err("a function with no parameters has no inputs to compare".into());
+        }
+
+        let tail = text_of(toks[close].0 + 1, toks[open_body].0);
+        let Some(ret) = tail.strip_prefix("->") else {
+            return Err(
+                "the function must return a scalar, and `where` clauses are refused".into(),
+            );
+        };
+        let ret = Ty::parse(ret.trim()).ok_or_else(|| {
+            refusal(
+                format!("return type `{}`", ret.trim()),
+                format!(
+                    "unsupported return type `{}` (only integer, float and bool scalars)",
+                    ret.trim()
+                ),
+            )
+        })?;
+        Ok((params, ret))
+    }
+}
+
+/// Reads the top-level function `name` of `src` with everything in the file that it needs.
+pub fn find(src: &str, name: &str) -> Result<Function, String> {
+    Ok(Source::new(src, &mask(src)).function(name)?)
 }
 
 #[cfg(test)]
@@ -399,5 +737,73 @@ mod tests {
         ] {
             assert!(find(src, "f").is_err(), "accepted: {src}");
         }
+    }
+
+    #[test]
+    fn takes_along_what_the_function_uses_and_nothing_else() {
+        let src = "#![allow(dead_code)]
+use std::ops::Add;
+use serde::{Serialize, de::Visitor as Walk};
+const N: usize = { 4 };
+const UNUSED: u8 = 1;
+/// Doc.
+#[derive(Clone, Copy)]
+struct P { x: u32 }
+impl P { fn new(x: u32) -> Self { P { x: twice(x) } } }
+impl<'a, F: Fn() -> u8> Other<F> for P { }
+trait Energy { fn energy(self) -> u32; }
+impl Energy for u8 { fn energy(self) -> u32 { self as u32 } }
+fn twice(x: u32) -> u32 { x * 2 }
+fn unused(x: u32) -> u32 { UNUSED as u32 + x }
+fn sum<E: Energy>(e: E) -> u32 { e.energy() }
+pub fn f(x: u32) -> u32 { let mut s = 0; for i in 0..N { s += P::new(i as u32).x } s + sum(3u8) + x.unused() }
+#[cfg(test)] mod tests { fn twice(x: String) {} }
+";
+        let f = find(src, "f").unwrap();
+        for part in [
+            "use std::ops::Add;",
+            "const N",
+            "#[derive(Clone, Copy)]\nstruct P",
+            "impl P",
+            "for P",
+            "trait Energy",
+            "impl Energy for u8",
+            "fn twice(x: u32)",
+            "fn sum",
+        ] {
+            assert!(f.text.contains(part), "no `{part}` in:\n{}", f.text);
+        }
+        for part in ["serde", "UNUSED", "fn unused", "mod tests", "#!["] {
+            assert!(!f.text.contains(part), "`{part}` in:\n{}", f.text);
+        }
+    }
+
+    #[test]
+    fn refuses_helpers_it_cannot_take_along() {
+        for (src, why) in [
+            (
+                "use crate::a::{self, b}; fn f(x: u8) -> u8 { a::c(x) }",
+                "`a` from `crate`",
+            ),
+            (
+                "use rand::random as r; fn f(x: u8) -> u8 { g(x) } fn g(x: u8) -> u8 { r() }",
+                "`r` from `rand`",
+            ),
+            ("fn f(x: u8) -> u8 { crate::g(x) }", "`crate::`"),
+            ("mod g; fn f(x: u8) -> u8 { g::h(x) }", "`mod g`"),
+            (
+                "static mut N: u8 = 0; fn f(x: u8) -> u8 { N }",
+                "`static N`",
+            ),
+            (
+                "static N: AtomicU8 = AtomicU8::new(0); fn f(x: u8) -> u8 { g(N) } fn g(x: u8) -> u8 {x}",
+                "`static N`",
+            ),
+        ] {
+            let refused = find(src, "f").unwrap_err();
+            assert!(refused.contains(why), "{refused}");
+        }
+        // A visibility is not a path, and a table does not change.
+        find("static T: [u8; 2] = [1, 2]; pub(crate) const fn g() -> u8 { 1 } pub(in crate::a) fn f(x: u8) -> u8 { T[0] + g() }", "f").unwrap();
     }
 }

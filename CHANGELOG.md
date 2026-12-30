@@ -22,4 +22,6 @@
 - Project page in `site/`, written in Blood with blood-web, and pictures in the README.
 - New logo, dark project page with motion that respects reduced-motion settings, and a policy that
   blocks every script on it.
+- `new` takes along the helpers, constants and types of the same file that the function uses, and
+  notices when one of them changes.
 - `SECURITY.md` and private vulnerability reports.

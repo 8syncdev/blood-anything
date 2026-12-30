@@ -156,8 +156,12 @@ this tool offers is a way to move one piece at a time and compare it with what y
 ## Supported
 
 Parameters: `i8` to `i64`, `u8` to `u64`, `isize`, `usize`, `f32`, `f64`, `bool`, and `&[T]` of
-those. Return: one of those scalars. The function must be at the top level of its file and use
-nothing else from it.
+those. Return: one of those scalars. The function must be at the top level of its file.
+
+Functions, constants, tables, types, traits and macros of the same file that it uses, also
+indirectly, are taken along with every `use` of `std`. A change in one of them counts as a change
+of the function. Refused: a needed item that comes from another file or crate, and a `static` that
+can change between calls.
 
 Refused: generics and lifetimes, `self`, `&str`, `String`, `Vec`, structs, enums, tuples, `char`,
 `u128`/`i128`, `&mut`, no return value, no parameters, `async`, `unsafe`, `where` clauses. Ports

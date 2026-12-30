@@ -648,3 +648,87 @@ fn correct_port_passes_wraps_and_falls_back() {
     assert_eq!(gate.code, Some(1), "{}", gate.text);
     assert_eq!(app("0"), "true 2991 2991");
 }
+
+const CRC: &str = "\
+use std::ops::BitXor;
+
+const POLY: u32 = 0xedb8_8320;
+static TABLE: [u32; 256] = table();
+
+const fn table() -> [u32; 256] {
+    let mut out = [0; 256];
+    let mut n = 0;
+    while n < 256 {
+        let mut c = n as u32;
+        let mut k = 0;
+        while k < 8 {
+            c = if c & 1 == 1 { (c >> 1) ^ POLY } else { c >> 1 };
+            k += 1;
+        }
+        out[n] = c;
+        n += 1;
+    }
+    out
+}
+
+struct Crc(u32);
+
+impl Crc {
+    fn push(&mut self, byte: u8) {
+        self.0 = TABLE[((self.0 ^ byte as u32) & 255) as usize].bitxor(self.0 >> 8);
+    }
+}
+
+pub fn crc32(data: &[u8]) -> u32 {
+    let mut crc = Crc(!0);
+    for &byte in data {
+        crc.push(byte);
+    }
+    !crc.0
+}
+";
+
+const CRC_PORT: &str = "\
+namespace crc
+
+@export(\"ba_crc\")
+pub fn port(data: [u8]) -> u32 {
+    let crc = 0xffffffffu32
+    for i in 0..data.len() {
+        crc = crc ^ data[i].to_u32()
+        for k in 0..8 {
+            if crc & 1 == 1 { crc = (crc >> 1) ^ 0xedb88320u32 } else { crc = crc >> 1 }
+        }
+    }
+    crc ^ 0xffffffffu32
+}
+";
+
+#[test]
+fn a_function_with_helpers_is_gated_and_follows_changes_in_them() {
+    let dir = fresh("helpers");
+    fs::write(dir.join("crc.rs"), CRC).unwrap();
+    let new = run(&dir, &["new", "crc", "--from", "crc.rs", "--fn", "crc32"]);
+    assert_eq!(new.code, Some(0), "{}", new.text);
+    fs::write(dir.join("blood/crc/port.blood"), CRC_PORT).unwrap();
+    let gate = run(&dir, &["gate", "crc", "--cases", "300"]);
+    assert_eq!(gate.code, Some(0), "{}", gate.text);
+    let wrap = run(&dir, &["wrap", "crc"]);
+    assert_eq!(wrap.code, Some(0), "{}", wrap.text);
+
+    // Same `crc32`, other polynomial: the port is for code that is no longer there.
+    fs::write(
+        dir.join("crc.rs"),
+        CRC.replace("0xedb8_8320", "0x82f6_3b78"),
+    )
+    .unwrap();
+    let check = run(&dir, &["check", "crc"]);
+    assert_eq!(check.code, Some(1), "{}", check.text);
+    assert!(
+        check.text.contains("differs from the copy"),
+        "{}",
+        check.text
+    );
+    fs::copy(dir.join("crc.rs"), dir.join("blood/crc/original.rs")).unwrap();
+    refused(&dir, "crc", "MISMATCH");
+}
