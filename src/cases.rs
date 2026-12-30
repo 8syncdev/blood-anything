@@ -277,7 +277,8 @@ fn random_text(len: usize, literals: &Literals, rng: &mut Rng) -> Vec<u64> {
     let numbers = !literals.numbers.is_empty() && rng.below(2) == 0;
     loop {
         let before = out.len();
-        match rng.below(8) {
+        let kind = rng.below(8);
+        match kind {
             0 | 1 if words => {
                 if let Ok(word) = std::str::from_utf8(rng.pick(&literals.words)) {
                     out.push_str(word);
@@ -291,7 +292,10 @@ fn random_text(len: usize, literals: &Literals, rng: &mut Rng) -> Vec<u64> {
         }
         if out.len() > len {
             out.truncate(before);
-            return bytes(&out);
+            // A literal that does not fit leaves room for characters.
+            if kind > 2 || before == len {
+                return bytes(&out);
+            }
         }
     }
 }
@@ -644,6 +648,18 @@ mod tests {
         assert!(edges(Ty::U64).contains(&u64::MAX));
         assert!(edges(Ty::I64).contains(&(i64::MIN as u64)));
         assert!(edges(Ty::F64).contains(&(-0.0f64).to_bits()));
+    }
+
+    #[test]
+    fn a_word_that_does_not_fit_leaves_room_for_characters() {
+        let long = Literals {
+            words: vec![vec![b'x'; 100]],
+            numbers: Vec::new(),
+        };
+        let mut rng = Rng(1);
+        for _ in 0..200 {
+            assert!(random_text(80, &long, &mut rng).len() > 76);
+        }
     }
 
     #[test]
