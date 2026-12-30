@@ -13,3 +13,9 @@
 - The `unsafe` refusal reads whole files, including `.blood` files under `build/`.
 - Killing the tool on Windows also kills the processes it started.
 - `check` also compares on slices of 65536 and 131072 elements.
+- A port may not touch files, the network or the clock: `caps: []`, an allow list of what a port
+  may name, `provide` and `need`, and a check of what the built DLL imports.
+- `new` accepts functions that return `usize` or `isize`.
+- Timing no longer takes minutes when one side is far slower than the other. It prints a line
+  before it starts and stops sampling after 30 seconds.
+- A Rust original that is too slow is reported with the input and the time waited.

@@ -48,13 +48,37 @@ stop. To install it, copy that folder into your agent's skills directory, for ex
 | `wrap` | Writes a Rust module that calls a copy of the DLL the last gate passed. Refuses if that gate failed, or if the chosen function, `original.rs`, a `.blood` file or the DLL changed since |
 
 Options for `check`, `bench` and `gate`: `--seed` (1), `--cases` random inputs (2000),
-`--timeout-ms` per input (2000).
+`--timeout-ms` per input (2000). The Rust original gets at least 10 seconds per input, and at
+least 30 on long slices and benchmark inputs; raise `--timeout-ms` above that if yours is slower.
+
+Timing repeats each side until a sample takes 5 ms and takes up to 31 samples per side. It stops
+after 30 seconds, with at least 5 samples, and gives up after 600.
 
 The port runs in a child process, so a trap, a crash or a hang is reported with the input that
 caused it. On Windows, killing the tool also kills that process.
 
-`check`, `bench`, `gate` and `wrap` refuse the words `unsafe`, `Unsafe` and `extern` in any
-`.blood` file of the package, comments and strings included, also under `build/`.
+## What a port may not do
+
+A port computes its result from its arguments. It may not touch files, the network, the clock or
+anything else outside them. Three checks enforce this:
+
+1. The generated `package.blood` says `caps: []`, so Blood refuses host services. This alone does
+   not stop `std.os.Libc`.
+2. `check`, `bench`, `gate` and `wrap` read every `.blood` file of the package, also under
+   `build/`, before anything is built. Comments and strings count too. Refused:
+   - `provide` or `needs` followed by anything but `{ std.mem.Arena }`;
+   - `std.` followed by anything but the pure parts: `Vec`, `Map`, `Set`, `Option`, `Result`,
+     `mem`, `slice`, `num`, `bytes`, `buf`, the number types and the basic traits. `std.os`,
+     `std.sys`, `std.perf`, `std.rand` and `std.sync` are among the refused;
+   - a `namespace` other than the package name;
+   - attributes other than `@export`, `@derive` and `@overflow`;
+   - the words `unsafe`, `Unsafe` and `extern`.
+3. The import table of the built DLL is read before the DLL is loaded. A Windows function that
+   Blood's runtime and ordinary arithmetic do not use is refused. The list was taken from Blood
+   0.0.27; a pure port that pulls in another function is refused too.
+
+This is a guard against a port that strays, not a sandbox against one written to get around it.
+The port runs in your process with your rights.
 
 ## What `check` tries
 
@@ -106,9 +130,9 @@ Three `bench` runs on an AMD Ryzen 9 9950X3D, Windows 11, Blood 0.0.27 (#7bcb460
 
 | Run | Rust | Blood | Blood/Rust |
 |---|---|---|---|
-| 1 | 38623 | 38003 | 0.98 |
-| 2 | 38982 | 38484 | 0.99 |
-| 3 | 38690 | 38338 | 0.99 |
+| 1 | 39354 | 38836 | 0.99 |
+| 2 | 38911 | 38355 | 0.99 |
+| 3 | 39509 | 39115 | 0.99 |
 
 A difference this small is below the 5% the tool asks for before it says Blood is faster.
 
@@ -140,6 +164,8 @@ cannot use `unsafe`, `std.Unsafe`, `extern`, other packages or C code.
   131072, and two long slice parameters always have the same length.
 - **Inputs where the original panics.** They are skipped. There the wrapper returns Blood's answer
   if Blood does not trap, where your Rust would have panicked.
+- **A determined author.** The source check reads text and the import check reads names. Neither
+  proves what the machine code does. Read a port you did not write before you run it.
 - **Debug builds.** The comparison uses release behaviour. Arithmetic that wraps in release
   panics in a Rust debug build, and the port will not do that.
 - **Crashes and hangs in your process.** `check` catches them in the child process. In the
@@ -159,7 +185,8 @@ BLOOD_BIN=/c/path/to/blood.exe cargo test
 ```
 
 They use the real compiler and check that wrong ports are refused: off by one, wrong overflow, a
-narrow accumulator, a trap on the empty slice, an endless loop and the unedited stub.
+narrow accumulator, a trap on the empty slice, an endless loop and the unedited stub. They also
+check that the known ways to reach a file or the clock are refused.
 
 ## Credit
 

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::sig::{self, Function, Ty};
-use crate::{glue, run};
+use crate::{glue, policy, run};
 
 /// Runs a command; `Err` carries everything it printed.
 pub fn tool_output(command: &mut Command) -> Result<String, String> {
@@ -46,7 +46,9 @@ pub fn find_blood() -> Result<PathBuf, String> {
 }
 
 pub fn package_text(name: &str) -> String {
-    format!("Package {{\n    name: \"{name}\"\n    ffi: Ffi {{ symbols: [\"ba_*\"] }}\n}}\n")
+    format!(
+        "Package {{\n    name: \"{name}\"\n    caps: []\n    ffi: Ffi {{ symbols: [\"ba_*\"] }}\n}}\n"
+    )
 }
 
 /// Builds the Blood package in `dir` into a DLL and its C header.
@@ -193,18 +195,6 @@ fn blood_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
-/// The first `unsafe`, `Unsafe` or `extern` word, anywhere in the text.
-///
-/// Comments and strings count too. Blood runs code inside `"${..}"`, and a partial
-/// reading of its syntax is what would let a use slip through.
-fn unsafe_use(text: &str) -> Option<(usize, &str)> {
-    text.lines().enumerate().find_map(|(i, line)| {
-        line.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-            .find(|w| matches!(*w, "unsafe" | "Unsafe" | "extern"))
-            .map(|w| (i + 1, w))
-    })
-}
-
 pub struct Project {
     pub name: String,
     pub dir: PathBuf,
@@ -272,16 +262,16 @@ impl Project {
         hash(self.function.text.replace("\r\n", "\n").as_bytes())
     }
 
-    pub fn refuse_unsafe(&self) -> Result<(), String> {
+    pub fn refuse_forbidden(&self) -> Result<(), String> {
         let mut files = Vec::new();
         blood_files(&self.dir, &mut files)?;
         // The manifest of the package is compared as a whole below.
         let manifest = self.dir.join("package.blood");
         for file in files.iter().filter(|f| **f != manifest) {
             let text = read(file)?;
-            if let Some((line, word)) = unsafe_use(&text) {
+            if let Some((line, what)) = policy::refused_text(&text, &self.name) {
                 return Err(format!(
-                    "{}:{line}: `{word}` is not allowed in a port, not even in a comment or string",
+                    "{}:{line}: {what} is not allowed in a port, not even in a comment or string",
                     file.display()
                 ));
             }
@@ -295,7 +285,7 @@ impl Project {
 
     /// Builds the DLL into `out` and checks the export has exactly the original's signature.
     pub fn build_dll(&self, out: &Path) -> Result<PathBuf, String> {
-        self.refuse_unsafe()?;
+        self.refuse_forbidden()?;
         fs::create_dir_all(out).map_err(|e| format!("cannot create {}: {e}", out.display()))?;
         let out = absolute(out)?;
         let dll = out.join(format!("{}.dll", self.name));
@@ -304,6 +294,14 @@ impl Project {
         let _ = fs::remove_file(&dll);
         let _ = fs::remove_file(&header);
         blood_dll(&self.dir, &self.name, &dll, &header)?;
+        // Before anything loads it: what the compiler linked, however the source was written.
+        let image = fs::read(&dll).map_err(|e| format!("cannot read {}: {e}", dll.display()))?;
+        if let Some(import) = policy::refused_import(&image)? {
+            let _ = fs::remove_file(&dll);
+            return Err(format!(
+                "the built DLL imports `{import}`: a port may not reach outside its arguments"
+            ));
+        }
         self.check_header(&read(&header)?)?;
         Ok(dll)
     }

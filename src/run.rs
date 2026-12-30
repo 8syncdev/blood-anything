@@ -155,10 +155,15 @@ impl Harness {
 
     fn run(&mut self, ret: Ty, case: &[Arg], timeout: Duration) -> Result<Outcome, String> {
         self.send('C', case)?;
+        let wait = timeout.max(Duration::from_secs(10));
         let first = self
-            .receive(timeout.max(Duration::from_secs(10)))
+            .receive(wait)
             .map_err(|e| match e {
-                None => "the Rust original did not return in time".to_string(),
+                None => format!(
+                    "the Rust original did not return within {} s. The port is not at fault; if the original is only slow, raise --timeout-ms (milliseconds per input, above {})",
+                    wait.as_secs(),
+                    wait.as_millis()
+                ),
                 Some(status) => format!("the Rust original crashed the harness ({status})"),
             })?;
         if let Some(panic) = first.strip_prefix('P') {
@@ -235,6 +240,20 @@ fn show_input(f: &Function, case: &[Arg]) -> String {
         .collect()
 }
 
+/// The size of an input: slice lengths and scalar values.
+fn shape(f: &Function, case: &[Arg]) -> String {
+    let parts: Vec<String> = f
+        .params
+        .iter()
+        .zip(case)
+        .map(|(p, a)| match a {
+            Arg::One(v) => format!("{} = {}", p.name, show_value(p.ty, *v)),
+            Arg::Many(v) => format!("{}: {} elements", p.name, v.len()),
+        })
+        .collect();
+    parts.join(", ")
+}
+
 /// Builds the DLL and the harness into `out`.
 fn build(project: &Project, out: &Path) -> Result<Harness, String> {
     let dll = project.build_dll(out)?;
@@ -274,7 +293,14 @@ pub fn check(project: &Project, out: &Path, options: &Options) -> Result<Passed,
         } else {
             ("long", options.timeout.max(LONG_TIMEOUT))
         };
-        match harness.run(f.ret, &case, timeout)? {
+        let outcome = harness.run(f.ret, &case, timeout).map_err(|e| {
+            format!(
+                "{e}\non {kind} input #{index} ({}), seed {}",
+                shape(f, &case),
+                options.seed
+            )
+        })?;
+        match outcome {
             Outcome::Same => compared += 1,
             Outcome::OriginalPanicked(message) => {
                 skipped += 1;
@@ -416,6 +442,13 @@ impl Bench {
 
 const SAMPLES: usize = 31;
 
+/// Sampling stops after this long, with at least `MIN_SAMPLES` of each side.
+const TIMING_BUDGET: Duration = Duration::from_secs(30);
+const MIN_SAMPLES: usize = 5;
+
+/// A pass so slow that even `MIN_SAMPLES` take longer than this is not worth waiting for.
+const TIMING_LIMIT: Duration = Duration::from_secs(600);
+
 /// The least time one long input gets: it is far more work than a random one.
 const LONG_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -465,7 +498,16 @@ pub fn bench(project: &Project, passed: &mut Passed, options: &Options) -> Resul
     let harness = &mut passed.harness;
     let mut kept = Vec::new();
     for case in bench_inputs(f, options.seed) {
-        match harness.run(f.ret, &case, options.timeout.max(LONG_TIMEOUT))? {
+        let outcome = harness
+            .run(f.ret, &case, options.timeout.max(LONG_TIMEOUT))
+            .map_err(|e| {
+                format!(
+                    "{e}\non a benchmark input ({}), seed {}",
+                    shape(f, &case),
+                    options.seed
+                )
+            })?;
+        match outcome {
             Outcome::Same => kept.push(case),
             Outcome::OriginalPanicked(_) => {}
             Outcome::Failed(failure) => {
@@ -484,17 +526,32 @@ pub fn bench(project: &Project, passed: &mut Passed, options: &Options) -> Resul
     for case in &kept {
         harness.send('L', case)?;
     }
-    harness.write(&format!("T {SAMPLES}"))?;
-    let reply = harness
-        .receive(Duration::from_secs(600))
-        .map_err(|e| format!("the benchmark did not finish: {e:?}"))?;
+    println!(
+        "timing both sides on {} inputs: up to {SAMPLES} samples each, fewer after {} s",
+        kept.len(),
+        TIMING_BUDGET.as_secs()
+    );
+    harness.write(&format!(
+        "T {SAMPLES},{MIN_SAMPLES},{}",
+        TIMING_BUDGET.as_millis()
+    ))?;
+    let reply = harness.receive(TIMING_LIMIT).map_err(|e| match e {
+        None => format!(
+            "the timing did not finish within {} s: these inputs are too slow to time",
+            TIMING_LIMIT.as_secs()
+        ),
+        Some(status) => format!("the process died while timing ({status})"),
+    })?;
     let mut parts = reply.split(' ').skip(1);
-    let reps: f64 = parts
-        .next()
-        .and_then(|v| v.parse().ok())
-        .ok_or_else(|| format!("unexpected harness reply: {reply}"))?;
-    let calls = reps * kept.len() as f64;
-    let mut times = || {
+    let mut calls = || {
+        parts
+            .next()
+            .and_then(|v| v.parse::<f64>().ok())
+            .map(|reps| reps * kept.len() as f64)
+            .ok_or_else(|| format!("unexpected harness reply: {reply}"))
+    };
+    let (rust_calls, blood_calls) = (calls()?, calls()?);
+    let mut times = |calls: f64| {
         Times::of(
             parts
                 .next()
@@ -504,7 +561,7 @@ pub fn bench(project: &Project, passed: &mut Passed, options: &Options) -> Resul
                 .collect(),
         )
     };
-    let (rust, blood) = (times(), times());
+    let (rust, blood) = (times(rust_calls), times(blood_calls));
     Ok(Bench {
         rust,
         blood,

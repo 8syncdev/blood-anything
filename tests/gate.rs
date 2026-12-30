@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/loudest");
 
@@ -206,7 +207,7 @@ fn other_signature_and_unsafe_are_refused() {
         "    if window == 0",
         "    provide { std.Unsafe } { }\n    if window == 0",
     );
-    refused(&dir, "loudest", "`Unsafe` is not allowed");
+    refused(&dir, "loudest", "`provide` with anything but");
 }
 
 #[test]
@@ -221,7 +222,7 @@ fn unsafe_behind_a_string_or_in_the_build_directory_is_refused() {
     let check = run(&dir, &["check", "loudest"]);
     assert_eq!(check.code, Some(1), "{}", check.text);
     assert!(
-        check.text.contains("`Unsafe` is not allowed"),
+        check.text.contains("`provide` with anything but"),
         "{}",
         check.text
     );
@@ -237,9 +238,221 @@ fn unsafe_behind_a_string_or_in_the_build_directory_is_refused() {
     let check = run(&dir, &["check", "loudest"]);
     assert_eq!(check.code, Some(1), "{}", check.text);
     assert!(
-        check.text.contains("x.blood:4: `Unsafe` is not allowed"),
+        check
+            .text
+            .contains("x.blood:4: `provide` with anything but"),
         "{}",
         check.text
+    );
+}
+
+/// Every way found to reach outside the arguments. All are refused before Blood runs.
+#[test]
+fn a_port_that_reaches_outside_is_refused_before_it_is_built() {
+    let dir = example("outside");
+    let file = dir
+        .join("touched.txt")
+        .display()
+        .to_string()
+        .replace('\\', "/");
+    let host = format!("std.sys.write_text(\"{file}\", \"x\") catch {{ _ => {{}} }}\n");
+    let libc = format!(
+        "try {{ let _f = std.os.Libc.open(\"{file}\", 257, 384)? }} catch {{ _ => {{}} }}\n"
+    );
+    let port = dir.join("blood/loudest/port.blood");
+    let good = fs::read_to_string(&port).unwrap().replace("\r\n", "\n");
+    let body = |first: &str| {
+        good.replace(
+            "    if window == 0",
+            &format!("    {first}\n    if window == 0"),
+        )
+    };
+    let needs = |row: &str| body("helper()").replace("-> u64 {", &format!("-> u64 {row} {{"));
+    let helper = |row: &str, code: &str| format!("\nfn helper() {row} {{\n    {code}}}\n");
+    let libc_row = "needs { std.os.Libc }";
+    let cases = [
+        (
+            "Host",
+            body(&format!("provide {{ std.sys.Host }} {{ {host} }}")),
+        ),
+        (
+            "Libc provide",
+            body(&format!("provide {{ std.os.Libc }} {{ {libc} }}")),
+        ),
+        ("needs only", needs(libc_row) + &helper(libc_row, &libc)),
+        (
+            "several lines",
+            needs("needs\n{\n    std.os.Libc\n}") + &helper(libc_row, &libc),
+        ),
+        (
+            "comment before the braces",
+            needs("needs // { std.mem.Arena }\n{ std.os.Libc }") + &helper(libc_row, &libc),
+        ),
+        (
+            "second service",
+            body("provide { std.mem.Arena, std.sys.Clock.Live } { }"),
+        ),
+        (
+            "inside an interpolation",
+            body("let s = \"${provide { std.sys.Host } { 1 }}\""),
+        ),
+        (
+            "a layer of its own",
+            body("helper()")
+                + "\nservice Door {\n    fn open()\n}\nlayer Door.Live: Door needs { std.os.Libc } {\n    fn open() {}\n}\n",
+        ),
+        (
+            "clock without a service",
+            body("if std.perf.now_ns() == 0 { return 9 }"),
+        ),
+        (
+            "std split by a comment",
+            body("if std . // x\n perf.now_ns() == 0 { return 9 }"),
+        ),
+        (
+            "a namespace inside std",
+            body("if std.mem.later() == 0 { return 9 }")
+                + "\nnamespace std.perf\npub fn later() -> u64 { now_ns() }\n",
+        ),
+        (
+            "an intrinsic",
+            good.clone() + "\n@intrinsic(\"now_ns\")\nfn now() -> u64\n",
+        ),
+        (
+            "C import",
+            good.clone() + "\nextern service C {\n    fn abort() = \"abort\"\n}\n",
+        ),
+    ];
+    for (what, text) in cases {
+        assert_ne!(text, good, "{what}: the case changed nothing");
+        fs::write(&port, text).unwrap();
+        let check = run(&dir, &["check", "loudest"]);
+        assert_eq!(check.code, Some(1), "{what}: {}", check.text);
+        assert!(
+            check.text.contains("is not allowed in a port"),
+            "{what}: {}",
+            check.text
+        );
+        assert!(!dir.join("blood/loudest/build").exists(), "{what}: built");
+    }
+
+    // In a file of its own, away from the port.
+    fs::write(&port, body("helper()")).unwrap();
+    fs::write(
+        dir.join("blood/loudest/other.blood"),
+        format!("namespace loudest\n{}", helper(libc_row, &libc)),
+    )
+    .unwrap();
+    let check = run(&dir, &["check", "loudest"]);
+    assert_eq!(check.code, Some(1), "{}", check.text);
+    assert!(check.text.contains("other.blood:3:"), "{}", check.text);
+    assert!(!dir.join("touched.txt").exists());
+}
+
+/// The second line of defence: Blood itself refuses host services for this manifest.
+#[test]
+fn the_generated_manifest_denies_host_services() {
+    let dir = example("caps");
+    edit_port(
+        &dir,
+        "loudest",
+        "    if window == 0",
+        "    let _t = provide { std.sys.Clock.Live } { std.sys.Clock.now() }\n    if window == 0",
+    );
+    let blood = std::env::var_os("BLOOD_BIN").unwrap_or_else(|| "blood".into());
+    let out = Command::new(blood)
+        .current_dir(dir.join("blood/loudest"))
+        .args(["build", "loudest", "--release", "--emit", "cdylib", "-o"])
+        .arg(dir.join("caps.dll"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(!dir.join("caps.dll").exists());
+}
+
+/// Floats, sorting, maps, strings and the arena: none of it may trip the import check.
+#[test]
+fn ordinary_std_passes_the_policy() {
+    let dir = fresh("ordinary");
+    fs::write(
+        dir.join("a.rs"),
+        "pub fn f(n: u8) -> u64 {\n    u64::from(n)\n}\n",
+    )
+    .unwrap();
+    let new = run(&dir, &["new", "f", "--from", "a.rs", "--fn", "f"]);
+    assert_eq!(new.code, Some(0), "{}", new.text);
+    edit_port(
+        &dir,
+        "f",
+        "    assert false\n    0\n",
+        "    provide { std.mem.Arena } {\n        let v = Vec.new<f64>()\n        for i in 0..n.to_u64() { v.push(i.to_f64() % 7.5) }\n        let u = Vec.new<u64>()\n        for i in 0..n.to_u64() { u.push(n.to_u64() - i) }\n        u.sort()\n        let copy = v.clone()\n        let s = 0.0\n        for x in copy { s += std.f64.ln(x) + std.f64.cbrt(x) + std.f64.atan2(x, 2.0) }\n        let m = Map.new<u64, u64>()\n        m.insert(n.to_u64(), 0)\n        let t = \"${s}\"\n        if t == \"never\" || u != u.clone() || m.len() != 1 { return 0 }\n        n.to_u64()\n    }\n",
+    );
+    let check = run(&dir, &["check", "f", "--cases", "20"]);
+    assert_eq!(check.code, Some(0), "{}", check.text);
+}
+
+#[test]
+fn a_slow_original_is_named_with_its_input_and_a_remedy() {
+    let dir = fresh("slow");
+    fs::write(
+        dir.join("a.rs"),
+        "pub fn h(n: u8) -> u8 {\n    while n == 2 {\n        std::hint::spin_loop();\n    }\n    n\n}\n",
+    )
+    .unwrap();
+    let new = run(&dir, &["new", "h", "--from", "a.rs", "--fn", "h"]);
+    assert_eq!(new.code, Some(0), "{}", new.text);
+    edit_port(&dir, "h", "    assert false\n    0\n", "    n\n");
+    let check = run(&dir, &["check", "h"]);
+    assert_eq!(check.code, Some(1), "{}", check.text);
+    for part in ["within 10 s", "--timeout-ms", "on edge input #2 (n = 2)"] {
+        assert!(check.text.contains(part), "no `{part}` in:\n{}", check.text);
+    }
+}
+
+#[test]
+fn usize_and_isize_returns_are_ported() {
+    for ty in ["usize", "isize"] {
+        let dir = fresh(&format!("ret_{ty}"));
+        fs::write(
+            dir.join("a.rs"),
+            format!("pub fn f(n: {ty}) -> {ty} {{\n    n\n}}\n"),
+        )
+        .unwrap();
+        let new = run(&dir, &["new", "f", "--from", "a.rs", "--fn", "f"]);
+        assert_eq!(new.code, Some(0), "{}", new.text);
+        edit_port(&dir, "f", "    assert false\n    0\n", "    n\n");
+        for step in ["gate", "wrap"] {
+            let done = run(&dir, &[step, "f"]);
+            assert_eq!(done.code, Some(0), "{ty} {step}: {}", done.text);
+        }
+    }
+}
+
+/// Blood takes O(n) to receive a `[bool]`, Rust reads one element: thousands of times apart.
+/// One repeat count for both sides made this pair take minutes to time.
+#[test]
+fn a_lopsided_pair_is_timed_quickly() {
+    let dir = fresh("lopsided");
+    fs::write(
+        dir.join("a.rs"),
+        "pub fn k(xs: &[bool]) -> bool {\n    xs.first() == Some(&true)\n}\n",
+    )
+    .unwrap();
+    let new = run(&dir, &["new", "k", "--from", "a.rs", "--fn", "k"]);
+    assert_eq!(new.code, Some(0), "{}", new.text);
+    edit_port(
+        &dir,
+        "k",
+        "    assert false\n    false\n",
+        "    if xs.len() == 0 { false } else { xs[0] }\n",
+    );
+    let started = Instant::now();
+    let gate = run(&dir, &["gate", "k"]);
+    assert_eq!(gate.code, Some(0), "{}", gate.text);
+    assert!(
+        started.elapsed() < Duration::from_secs(90),
+        "{:?}",
+        started.elapsed()
     );
 }
 
@@ -316,8 +529,6 @@ fn processes(program: &Path, then: &str) -> usize {
 #[cfg(windows)]
 #[test]
 fn killing_the_tool_kills_a_hanging_port() {
-    use std::time::{Duration, Instant};
-
     let dir = example("killed");
     edit_port(
         &dir,
@@ -369,6 +580,7 @@ fn correct_port_passes_wraps_and_falls_back() {
     );
     let gate = run(&dir, &["gate", "loudest"]);
     assert_eq!(gate.code, Some(0), "{}", gate.text);
+    assert!(gate.text.contains("timing both sides"), "{}", gate.text);
     let wrap = run(&dir, &["wrap", "loudest"]);
     assert_eq!(wrap.code, Some(0), "{}", wrap.text);
 

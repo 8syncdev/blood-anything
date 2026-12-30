@@ -45,8 +45,12 @@ accept `--seed`, `--cases` and `--timeout-ms`.
   longer timeout to hide a hang, no edit to `report.json`.
 - Never change the Rust original, or the copy in `original.rs`, to match the port.
 - After 5 failed fix rounds, stop and report the last failing input and what you tried.
-- No `.blood` file may contain the words `unsafe`, `Unsafe` or `extern`, not even in a comment or
-  string. Ports cannot use other packages.
+- A port may not touch files, the network or the clock. No `.blood` file may `provide` or `need`
+  anything but `{ std.mem.Arena }`, name `std.os`, `std.sys`, `std.perf`, `std.rand` or
+  `std.sync`, declare another `namespace`, or contain `unsafe`, `Unsafe` or `extern`, not even in
+  a comment or string. If the tool refuses a port for this, remove the use; never edit
+  `package.blood` or look for another spelling. Ports cannot use other packages.
+- These checks are not a sandbox. Do not run a port you have not read.
 
 ## Report to the user
 

@@ -3,6 +3,7 @@
 mod cases;
 mod glue;
 mod job;
+mod policy;
 mod project;
 mod run;
 mod sig;
@@ -319,7 +320,7 @@ fn wrap(name: &str) -> Result<(), String> {
     if field(&report, "port_fnv1a64") != Some(&hashes.port) {
         return refuse("a .blood file changed after the gate");
     }
-    project.refuse_unsafe()?;
+    project.refuse_forbidden()?;
     let built = project.dir.join("build/gate").join(format!("{name}.dll"));
     let Ok(bytes) = fs::read(&built) else {
         return refuse("the DLL that passed the gate is gone");

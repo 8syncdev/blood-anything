@@ -1,4 +1,5 @@
 Package {
     name: "loudest"
+    caps: []
     ffi: Ffi { symbols: ["ba_*"] }
 }
