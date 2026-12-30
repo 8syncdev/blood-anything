@@ -1,6 +1,6 @@
 # blood-anything
 
-![A drop split into an orange and a red half, above two grids of 2,504 dots, one dot per input. In the first grid, Rust and Blood agreed on every input. In the second, a port with one wrong digit is refused at input 43.](site/public/og.png)
+![A drop split into an orange and a red half, above two grids of 2,892 dots, one dot per input. In the first grid, Rust and Blood agreed on every input. In the second, a port with one wrong digit is refused at input 46.](site/public/og.png)
 
 Port one Rust function at a time to [Blood](https://github.com/anomalyco/blood), a new programming
 language from Anomaly, and refuse ports that behave differently on the inputs tried.
@@ -119,7 +119,7 @@ found on edge input #46, seed 1; shrunk to:
 rerun: blood-anything check loudest --seed 1 --cases 2000
 ```
 
-![The same run drawn as dots: 43 inputs agreed, the next one differed, and the rest were not tried.](docs/refusal.png)
+![The same run drawn as dots: 46 inputs agreed, the next one differed, and the rest were not tried.](docs/refusal.png)
 
 ## The generated wrapper
 
@@ -139,7 +139,7 @@ that builds and runs it, and change the `DLL` constant if you move the DLL.
 ## The example
 
 `examples/loudest` finds the loudest window of a recording. The port matched the original on the
-2504 inputs of seed 1. It was not faster, so the advice is `keep Rust`.
+2892 inputs of seed 1. It was not faster, so the advice is `keep Rust`.
 
 Three `bench` runs on an AMD Ryzen 9 9950X3D, Windows 11, Blood 0.0.27 (#7bcb4607), rustc 1.97.1
 (nanoseconds per call, median):

@@ -19,7 +19,7 @@
   --slam: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-@property --n { syntax: "<integer>"; inherits: false; initial-value: 2504; }
+@property --n { syntax: "<integer>"; inherits: false; initial-value: 2892; }
 
 *, *::before, *::after { box-sizing: border-box; }
 html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
@@ -134,7 +134,7 @@ figcaption { margin-top: 1rem; max-width: 50ch; line-height: 1.45; }
   @supports (animation-timeline: view()) {
     .break { view-timeline: --break; }
     .stop :is(.same, .rust, .blood, .ring) { animation-timeline: --break; animation-fill-mode: both; }
-    .stop .same { animation-name: march; animation-timing-function: steps(43); animation-range: entry 45% cover 42%; }
+    .stop .same { animation-name: march; animation-timing-function: steps(46); animation-range: entry 45% cover 42%; }
     .stop .rust { animation-name: apart-rust; animation-range: cover 41% cover 47%; }
     .stop .blood { animation-name: apart-blood; animation-range: cover 41% cover 47%; }
     .ring { animation-name: ring; transform-box: fill-box; transform-origin: center; animation-range: cover 41% cover 49%; }
@@ -144,7 +144,7 @@ figcaption { margin-top: 1rem; max-width: 50ch; line-height: 1.45; }
 @keyframes from-right { from { transform: translateX(60vw); opacity: 0; } 25% { opacity: 1; } }
 @keyframes agree-rust { from, 45% { stroke: var(--rust); } }
 @keyframes agree-blood { from, 45% { stroke: var(--blood); } }
-@keyframes tally { from { --n: 0; } to { --n: 2504; } }
+@keyframes tally { from { --n: 0; } to { --n: 2892; } }
 @keyframes cut-top { from { transform: translateX(-0.5em); } }
 @keyframes cut-low { from { transform: translate(0.9em, 0.04em); } }
 @keyframes march { from { clip-path: inset(-10px 100% -10px 0); } to { clip-path: inset(-10px 0 -10px 0); } }

@@ -2,8 +2,8 @@
 namespace site
 
 const REPO: str = "https://github.com/8syncdev/blood-anything"
-const COLUMNS: u64 = 72
-const INPUTS: u64 = 2504
+const COLUMNS: u64 = 84
+const INPUTS: u64 = 2892
 
 /// `count` round dots of one row from column `x`, drawn as a dashed line with round ends.
 priv fn dots(name: str, x: u64, y: u64, count: u64, mut v: web.View<()>) {
@@ -108,15 +108,15 @@ priv fn page(mut v: web.View<()>) {
                     v.span(class: "count") { _v => () }
                     v.span(class: "blood") { v => v.text("Blood") }
                 }
-                plate("plate run", "2504 dots, all light: both sides agreed on every input.", INPUTS, mut v)
-                v.el("figcaption") { v => v.text("The example port. Each dot is one input, and Rust and Blood agreed on all 2,504.") }
+                plate("plate run", "2892 dots, all light: both sides agreed on every input.", INPUTS, mut v)
+                v.el("figcaption") { v => v.text("The example port. Each dot is one input, and Rust and Blood agreed on all 2,892.") }
             }
         }
 
         v.section(class: "break") { v =>
             v.el("figure") { v =>
-                plate("plate stop", "43 light dots, then an orange dot and a red dot that do not meet, then 2460 dim dots that were never tried.", 43, mut v)
-                v.el("figcaption") { v => v.text("The same port with one digit changed. The run stops at input 43, counting from 0.") }
+                plate("plate stop", "46 light dots, then an orange dot and a red dot that do not meet, then 2845 dim dots that were never tried.", 46, mut v)
+                v.el("figcaption") { v => v.text("The same port with one digit changed. The run stops at input 46, counting from 0.") }
             }
             v.div(class: "say") { v =>
                 v.h2 { v => v.text("One digit wrong") }
@@ -229,7 +229,7 @@ priv fn build() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails {
             image: site.canonical("/og.png"),
             image_width: 1200u32,
             image_height: 630u32,
-            image_alt: "Two grids of dots. Rust and Blood agree on all 2,504 inputs, then a port with one wrong digit is refused at input 43.",
+            image_alt: "Two grids of dots. Rust and Blood agree on all 2,892 inputs, then a port with one wrong digit is refused at input 46.",
         },
         // GitHub Pages cannot send headers, so the policy is in the page. It allows no script at all.
         more: [web.Head.Tag {
