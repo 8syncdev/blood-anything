@@ -158,7 +158,7 @@ pub fn text(bytes: &[u64]) -> String {
 /// Characters that text code gets wrong: 1 to 4 bytes long, white space outside ASCII, marks that
 /// join the letter before them, letters whose upper or lower case has another length, digits and
 /// signs, and the limits around the surrogate gap.
-const CHARS: [char; 44] = [
+const CHARS: [char; 45] = [
     'a',
     'z',
     'A',
@@ -198,6 +198,8 @@ const CHARS: [char; 44] = [
     'İ',
     'ế',
     'đ',
+    // Its lower case depends on whether a word ends there.
+    'Σ',
     '٣',
     '日',
     '\u{d7ff}',
@@ -206,9 +208,11 @@ const CHARS: [char; 44] = [
 ];
 
 fn random_char(rng: &mut Rng) -> char {
-    match rng.below(8) {
-        0..=3 => char::from(b' ' + rng.below(95) as u8),
-        4..=6 => CHARS[rng.below(CHARS.len() as u64) as usize],
+    match rng.below(16) {
+        0..=7 => char::from(b' ' + rng.below(95) as u8),
+        8..=12 => CHARS[rng.below(CHARS.len() as u64) as usize],
+        // Most alphabets are down here; the whole range is mostly unassigned.
+        13..=14 => char::from_u32(rng.below(0x3000) as u32).unwrap_or('\u{fffd}'),
         _ => char::from_u32(rng.below(0x11_0000) as u32).unwrap_or('\u{fffd}'),
     }
 }
@@ -248,6 +252,7 @@ fn text_edges(rng: &mut Rng) -> Vec<Vec<u64>> {
         "/a/../b",
         "e\u{301}",
         "Tiếng Việt",
+        "ΑΣ Σ",
         "\u{1f468}\u{200d}\u{1f469}",
     ]
     .map(String::from)
@@ -556,5 +561,28 @@ mod tests {
         assert!(edges(Ty::U64).contains(&u64::MAX));
         assert!(edges(Ty::I64).contains(&(i64::MIN as u64)));
         assert!(edges(Ty::F64).contains(&(-0.0f64).to_bits()));
+    }
+
+    #[test]
+    fn random_text_reaches_other_alphabets_whatever_the_seed() {
+        let params = [Param {
+            name: "t".into(),
+            ty: Ty::U8,
+            slice: true,
+            text: true,
+        }];
+        for seed in 1..=8 {
+            let mut rng = Rng(seed);
+            let mut seen = String::new();
+            for _ in 0..2000 {
+                if let Arg::Many(v) = &random_input(&params, &mut rng)[0] {
+                    seen.push_str(&text(v));
+                }
+            }
+            for alphabet in ['а'..='я', 'α'..='ω', 'ا'..='ي', 'א'..='ת', 'ก'..='ฮ'] {
+                let hit = seen.chars().any(|c| alphabet.contains(&c));
+                assert!(hit, "seed {seed} never tried {alphabet:?}");
+            }
+        }
     }
 }
