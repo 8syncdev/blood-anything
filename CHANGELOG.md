@@ -24,5 +24,7 @@
   blocks every script on it.
 - `new` takes along the helpers, constants and types of the same file that the function uses, and
   notices when one of them changes.
+- `new` refuses a function whose copy could behave differently: names hidden behind `use ..::*` or a
+  macro, `cfg` and other build-time macros, and every `static` that can change between calls.
 - `scan` lists the functions of a project that can be ported, and counts why the others cannot.
 - `SECURITY.md` and private vulnerability reports.

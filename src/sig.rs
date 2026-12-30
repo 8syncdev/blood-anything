@@ -128,7 +128,12 @@ impl Function {
                 false => format!("{}: {}", p.name, p.ty.rust()),
             })
             .collect();
-        format!("{}({}) -> {}", self.name, params.join(", "), self.ret.rust())
+        format!(
+            "{}({}) -> {}",
+            self.name,
+            params.join(", "),
+            self.ret.rust()
+        )
     }
 }
 
@@ -443,14 +448,30 @@ fn imports<'a>(toks: &[(usize, &'a [u8])], item: &Item) -> (&'a [u8], Vec<&'a [u
     (root, names)
 }
 
-/// Type names that let a `static` change between calls.
-fn keeps_state(token: &[u8]) -> bool {
-    token == b"mut"
-        || token.starts_with(b"Atomic")
-        || [&b"Mutex"[..], b"RwLock", b"Lock", b"Cell", b"Once"]
-            .iter()
-            .any(|end| token.ends_with(end))
+/// The words a type may be made of when a `static` of it cannot change between calls.
+fn is_plain(word: &[u8]) -> bool {
+    matches!(
+        word,
+        b"char" | b"str" | b"u128" | b"i128" | b"Option" | b"static"
+    ) || Ty::ALL.iter().any(|t| t.rust().as_bytes() == word)
 }
+
+/// Names with a capital that every Rust file has, and those that attributes use.
+const PRELUDE: &str = "Self Some None Ok Err Option Result String Vec Box ToString ToOwned Into From \
+    TryFrom TryInto AsRef AsMut Default Iterator IntoIterator DoubleEndedIterator ExactSizeIterator \
+    FromIterator Extend Fn FnMut FnOnce Drop Send Sync Sized Unpin Copy Clone Eq PartialEq Ord \
+    PartialOrd Debug Hash C";
+
+/// Macros whose value depends on how or where the file is compiled.
+const BUILD_MACROS: [&[u8]; 7] = [
+    b"cfg",
+    b"env",
+    b"option_env",
+    b"line",
+    b"column",
+    b"file",
+    b"module_path",
+];
 
 /// A Rust file split into its top-level items.
 pub struct Source<'a> {
@@ -479,10 +500,13 @@ impl<'a> Source<'a> {
 
     /// Every top-level function that is not test code: its name and line.
     pub fn functions(&self) -> impl Iterator<Item = (&'a str, usize)> {
-        self.items.iter().filter(|i| i.kind == b"fn" && !i.test_only).filter_map(|item| {
-            let line = 1 + self.src[..self.toks[item.key].0].matches('\n').count();
-            Some((std::str::from_utf8(item.name).ok()?, line))
-        })
+        self.items
+            .iter()
+            .filter(|i| i.kind == b"fn" && !i.test_only)
+            .filter_map(|item| {
+                let line = 1 + self.src[..self.toks[item.key].0].matches('\n').count();
+                Some((std::str::from_utf8(item.name).ok()?, line))
+            })
     }
 
     /// Functions inside `impl`, `trait` and `mod` blocks, which this tool does not port.
@@ -516,16 +540,7 @@ impl<'a> Source<'a> {
                     format!("it needs `mod {shown}`, which is in another file"),
                 ));
             }
-            if item.kind == b"static"
-                && (item.key..item.last)
-                    .take_while(|&i| self.at(i) != b"=")
-                    .any(|i| keeps_state(self.at(i)))
-            {
-                return Err(refusal(
-                    "uses a `static` that can change",
-                    format!("it needs `static {shown}`, which can change between calls"),
-                ));
-            }
+            self.same_everywhere(item)?;
             // Only the function itself loses its attributes and visibility.
             let start = if index == target {
                 item.key
@@ -572,7 +587,12 @@ impl<'a> Source<'a> {
             let (root, names) = imports(&self.toks, item);
             match root {
                 // All of them: a trait is needed for its methods without being named.
-                b"std" | b"core" | b"alloc" => wanted[n] = true,
+                b"std" | b"core" | b"alloc" => {
+                    if names.iter().any(|n| words.contains(n)) {
+                        self.same_everywhere(item)?;
+                    }
+                    wanted[n] = true
+                }
                 _ => {
                     if let Some(name) = names.iter().find(|n| words.contains(n)) {
                         let (name, root) =
@@ -585,7 +605,132 @@ impl<'a> Source<'a> {
                 }
             }
         }
-        Ok((0..wanted.len()).filter(|&n| wanted[n]).collect())
+        let needed: Vec<usize> = (0..wanted.len()).filter(|&n| wanted[n]).collect();
+        self.nothing_hidden(&needed)?;
+        Ok(needed)
+    }
+
+    /// Refuses an item that the copy could compile to something else than the app does, or that
+    /// remembers something between calls.
+    fn same_everywhere(&self, item: &Item) -> Result<(), Refusal> {
+        for i in item.first..=item.last {
+            let word = self.at(i);
+            let before = i.checked_sub(1).map_or(&b""[..], |i| self.at(i));
+            let shown = String::from_utf8_lossy(word);
+            let called = self.at(i + 1) == b"!";
+            let test_only = [b"(", &b"test"[..], b")"]
+                .iter()
+                .enumerate()
+                .all(|(n, t)| self.at(i + 1 + n) == *t);
+            if called && BUILD_MACROS.contains(&word)
+                || before == b"[" && self.at(i + 1) == b"(" && word == b"cfg" && !test_only
+                || before == b"[" && word == b"cfg_attr"
+            {
+                return Err(refusal(
+                    "depends on how it is built",
+                    format!(
+                        "it uses `{shown}`, so the copy could differ from the function in your app"
+                    ),
+                ));
+            }
+            if called && word == b"thread_local" {
+                return Err(refusal(
+                    "uses a `static` that can change",
+                    "it uses `thread_local!`, which can change between calls",
+                ));
+            }
+            if word != b"static" || before == b"\'" {
+                continue;
+            }
+            let mut plain = self.at(i + 1) != b"mut";
+            let name = self.at(i + 1 + usize::from(!plain));
+            let mut k = i + 2;
+            while plain && k <= item.last && self.at(k) != b"=" {
+                if self.at(k) == b";" {
+                    // The length of an array can be any expression.
+                    while k < item.last && self.at(k) != b"]" {
+                        k += 1;
+                    }
+                }
+                plain = !is_name(self.at(k)) || is_plain(self.at(k));
+                k += 1;
+            }
+            if !plain {
+                let name = String::from_utf8_lossy(name);
+                return Err(refusal(
+                    "uses a `static` that can change",
+                    format!(
+                        "it needs `static {name}`, which can change between calls (allowed: numbers, bool, char, `&str`, and arrays, slices, tuples and `Option` of them)"
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuses a name that only a glob import or a macro call can have declared. The copy has
+    /// neither, and in a `match` Rust would read a missing constant as a new variable that takes
+    /// every value.
+    fn nothing_hidden(&self, needed: &[usize]) -> Result<(), Refusal> {
+        let std_path = |root: &[u8]| matches!(root, b"std" | b"core" | b"alloc");
+        let mut known: Vec<&[u8]> = PRELUDE.split_whitespace().map(str::as_bytes).collect();
+        let mut hides = false;
+        for item in self.items.iter().filter(|i| !i.test_only) {
+            match item.kind {
+                b"use" => {
+                    let (root, names) = imports(&self.toks, item);
+                    if std_path(root) {
+                        known.extend(names);
+                    } else {
+                        hides |= (item.key..item.last).any(|i| self.at(i) == b"*");
+                    }
+                }
+                b"impl" | b"macro_rules" => {}
+                _ if self.at(item.key + 1) == b"!" => hides = true,
+                _ => known.push(item.name),
+            }
+        }
+        if !hides {
+            return Ok(());
+        }
+        let items = || needed.iter().map(|&n| &self.items[n]);
+        for i in items().flat_map(|item| item.key..item.last) {
+            let generics = match self.at(i) {
+                b"impl" => i + 1,
+                b"fn" | b"struct" | b"enum" | b"union" | b"trait" | b"type" | b"const"
+                | b"static" => {
+                    known.push(self.at(i + 1));
+                    i + 2
+                }
+                _ => continue,
+            };
+            if self.at(generics) == b"<" {
+                let end = (generics..self.toks.len())
+                    .find(|&k| matches!(self.at(k), b"(" | b"{" | b";"))
+                    .unwrap_or(self.toks.len());
+                known.extend((generics..end).map(|k| self.at(k)).filter(|w| is_name(w)));
+            }
+        }
+        // What an enum declares are its own variants.
+        for i in items()
+            .filter(|i| !matches!(i.kind, b"use" | b"enum"))
+            .flat_map(|item| item.key..item.last)
+        {
+            let word = self.at(i);
+            let member = self.at(i - usize::from(i > 0)) == b"."
+                || i > 1 && self.at(i - 1) == b":" && self.at(i - 2) == b":";
+            if word.first().is_some_and(u8::is_ascii_uppercase) && !member && !known.contains(&word)
+            {
+                let word = String::from_utf8_lossy(word);
+                return Err(refusal(
+                    "uses code from another file",
+                    format!(
+                        "it uses `{word}`, which this file does not declare: it comes from a `use ..::*` or a macro"
+                    ),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Reads the top-level function `name`. Anything outside the supported shapes is refused.
@@ -844,6 +989,70 @@ pub fn f(x: u32) -> u32 { let mut s = 0; for i in 0..N { s += P::new(i as u32).x
         ] {
             let refused = find(src, "f").unwrap_err();
             assert!(refused.contains(why), "{refused}");
+        }
+        for (src, why) in [
+            // The copy would read `LF` as a variable that takes every value.
+            (
+                "use crate::codes::*; fn f(x: u8) -> u8 { match x { LF => 1, _ => 0 } }",
+                "`LF`",
+            ),
+            (
+                "consts! { LF = 10; } fn f(x: u8) -> u8 { match x { 1 | LF => 1, _ => 0 } }",
+                "`LF`",
+            ),
+            (
+                "mod c { pub const LF: u8 = 1; } use c::*; fn f(x: u8) -> u8 { match x { LF => 1, _ => 0 } }",
+                "`LF`",
+            ),
+            (
+                "#[cfg(feature = \"a\")] const N: u8 = 1; #[cfg(not(feature = \"a\"))] const N: u8 = 2; fn f(x: u8) -> u8 { N }",
+                "`cfg`",
+            ),
+            ("#[cfg(windows)] fn f(x: u8) -> u8 { x }", "`cfg`"),
+            (
+                "fn f(x: u8) -> u8 { if cfg!(feature = \"a\") { 1 } else { x } }",
+                "`cfg`",
+            ),
+            (
+                "#[cfg_attr(windows, repr(u8))] enum E { A } fn f(x: u8) -> u8 { E::A as u8 }",
+                "`cfg_attr`",
+            ),
+            (
+                "fn f(x: u8) -> u8 { option_env!(\"A\").is_some() as u8 }",
+                "`option_env`",
+            ),
+            ("fn f(x: u32) -> u32 { line!() }", "`line`"),
+            (
+                "fn f(x: u8) -> u8 { static N: AtomicU64 = AtomicU64::new(0); x }",
+                "`static N`",
+            ),
+            (
+                "fn f(x: u8) -> u8 { g() } fn g() -> u8 { static mut N: u8 = 0; 1 }",
+                "`static N`",
+            ),
+            (
+                "struct H(AtomicU8); static N: [H; 1] = [H(AtomicU8::new(0))]; fn f(x: u8) -> u8 { N[0].0 }",
+                "`static N`",
+            ),
+            (
+                "use std::sync::atomic::AtomicU8 as C; static N: C = C::new(0); fn f(x: u8) -> u8 { N }",
+                "`static N`",
+            ),
+            (
+                "fn f(x: u8) -> u8 { thread_local! { static N: u8 = 0; } x }",
+                "`thread_local!`",
+            ),
+        ] {
+            let refused = find(src, "f").unwrap_err();
+            assert!(refused.contains(why), "{refused}");
+        }
+        // The same files are fine for functions that touch none of it.
+        for src in [
+            "use crate::codes::*; const TOP: u8 = 9; #[derive(Clone, Copy)] enum E { A, B } struct P<K, V> { k: K, v: V } fn g<T: Into<u8>, U>(t: T, u: U) -> Option<u8> { Some(t.into()) } fn f(x: u8) -> u8 { const LOW: u8 = 1; match x { TOP | LOW => E::B as u8, _ => g(x, 1).unwrap_or(u8::MAX) } }",
+            "consts! { LF = 10; } use std::cmp::Ordering; fn f(cfg: u8) -> u8 { match cfg.cmp(&1) { Ordering::Less => 1, _ => cfg } }",
+            "#[cfg(test)] const N: u8 = 1; #[cfg(windows)] fn g() {} fn f(x: u8) -> u8 { static T: &[(&'static str, Option<char>)] = &[(\"a\", None)]; static U: [u8; N * 2] = [0; 2]; T.len() as u8 }",
+        ] {
+            find(src, "f").unwrap();
         }
         // A visibility is not a path, and a table does not change.
         find("static T: [u8; 2] = [1, 2]; pub(crate) const fn g() -> u8 { 1 } pub(in crate::a) fn f(x: u8) -> u8 { T[0] + g() }", "f").unwrap();

@@ -162,8 +162,12 @@ those. Return: one of those scalars. The function must be at the top level of it
 
 Functions, constants, tables, types, traits and macros of the same file that it uses, also
 indirectly, are taken along with every `use` of `std`. A change in one of them counts as a change
-of the function. Refused: a needed item that comes from another file or crate, and a `static` that
-can change between calls.
+of the function. Refused, because the copy could behave differently from your app:
+
+- a needed item that comes from another file or crate, also through `use ..::*` or a macro call;
+- `#[cfg]`, `cfg!`, `env!`, `line!` and the like, in the function or in something it needs;
+- a `static` that can change between calls, and `thread_local!`. A `static` may hold numbers, `bool`,
+  `char`, `&str`, and arrays, slices, tuples and `Option` of them.
 
 Refused: generics and lifetimes, `self`, `&str`, `String`, `Vec`, structs, enums, tuples, `char`,
 `u128`/`i128`, `&mut`, no return value, no parameters, `async`, `unsafe`, `where` clauses. Ports
@@ -176,6 +180,7 @@ cannot use `unsafe`, `std.Unsafe`, `extern`, other packages or C code.
   131072, and two long slice parameters always have the same length.
 - **Inputs where the original panics.** They are skipped. There the wrapper returns Blood's answer
   if Blood does not trap, where your Rust would have panicked.
+- **A constant in lower case from `use ..::*`.** In a `match`, the copy reads it as a variable.
 - **A determined author.** The source check reads text and the import check reads names. Neither
   proves what the machine code does. Read a port you did not write before you run it.
 - **Debug builds.** The comparison uses release behaviour. Arithmetic that wraps in release
