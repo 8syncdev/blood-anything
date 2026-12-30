@@ -6,6 +6,7 @@ mod job;
 mod policy;
 mod project;
 mod run;
+mod scan;
 mod sig;
 
 use std::fs;
@@ -18,6 +19,7 @@ use run::{Bench, Options};
 
 const USAGE: &str = "usage: blood-anything <command>
   doctor                                   find Blood, rustc and the C toolchain
+  scan [path] [--all]                      list what can be ported, and why the rest cannot
   new <name> --from <file.rs> --fn <fn>    scaffold blood/<name>/
   check <name>                             compare the port with the Rust original
   bench <name>                             time both
@@ -35,7 +37,7 @@ fn main() -> ExitCode {
     let result = match args[..] {
         ["--help" | "-h"]
         | [
-            "doctor" | "new" | "check" | "bench" | "gate" | "wrap",
+            "doctor" | "scan" | "new" | "check" | "bench" | "gate" | "wrap",
             "--help" | "-h",
         ] => {
             println!("{USAGE}");
@@ -46,6 +48,10 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         ["doctor"] => doctor(),
+        ["scan"] => scan(".", false),
+        ["scan", "--all"] => scan(".", true),
+        ["scan", path] if !path.starts_with('-') => scan(path, false),
+        ["scan", path, "--all"] | ["scan", "--all", path] => scan(path, true),
         ["new", name, "--from", from, "--fn", function]
         | ["new", name, "--fn", function, "--from", from] => new(name, from, function),
         [command @ ("check" | "bench" | "gate"), name, ref rest @ ..] => match options(rest) {
@@ -95,6 +101,11 @@ fn new(name: &str, from: &str, function: &str) -> Result<(), String> {
         dir.display(),
         dir.join("port.blood").display()
     );
+    Ok(())
+}
+
+fn scan(path: &str, all: bool) -> Result<(), String> {
+    scan::Scan::of(path.as_ref())?.print(all);
     Ok(())
 }
 

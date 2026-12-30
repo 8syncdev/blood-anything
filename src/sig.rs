@@ -111,6 +111,25 @@ pub struct Function {
     pub ret: Ty,
     /// The function from its `fn` keyword, and the items of the file it needs, in file order.
     pub text: String,
+    /// How many items it needs, imports not counted.
+    pub helpers: usize,
+    /// Length of the function alone.
+    pub lines: usize,
+}
+
+impl Function {
+    /// `name(a: u8, b: &[i16]) -> u32`
+    pub fn signature(&self) -> String {
+        let params: Vec<String> = self
+            .params
+            .iter()
+            .map(|p| match p.slice {
+                true => format!("{}: &[{}]", p.name, p.ty.rust()),
+                false => format!("{}: {}", p.name, p.ty.rust()),
+            })
+            .collect();
+        format!("{}({}) -> {}", self.name, params.join(", "), self.ret.rust())
+    }
 }
 
 /// Blanks comments and string/char contents, keeping every byte offset.
@@ -458,6 +477,24 @@ impl<'a> Source<'a> {
         self.toks.get(i).map_or(b"", |t| t.1)
     }
 
+    /// Every top-level function that is not test code: its name and line.
+    pub fn functions(&self) -> impl Iterator<Item = (&'a str, usize)> {
+        self.items.iter().filter(|i| i.kind == b"fn" && !i.test_only).filter_map(|item| {
+            let line = 1 + self.src[..self.toks[item.key].0].matches('\n').count();
+            Some((std::str::from_utf8(item.name).ok()?, line))
+        })
+    }
+
+    /// Functions inside `impl`, `trait` and `mod` blocks, which this tool does not port.
+    pub fn nested_functions(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|i| matches!(i.kind, b"impl" | b"trait" | b"mod") && !i.test_only)
+            .flat_map(|i| i.key..i.last)
+            .filter(|&i| self.at(i) == b"fn" && is_name(self.at(i + 1)))
+            .count()
+    }
+
     /// The source of an item with its attributes.
     fn text(&self, from: usize, last: usize) -> &'a str {
         let (start, token) = self.toks[last];
@@ -583,6 +620,7 @@ impl<'a> Source<'a> {
         }
         let (params, ret) = self.signature(key)?;
         let mut text = String::new();
+        let mut helpers = 0;
         for n in self.needed(target)? {
             let item = &self.items[n];
             if !text.is_empty() {
@@ -591,6 +629,7 @@ impl<'a> Source<'a> {
             if n == target {
                 text.push_str(self.text(key, last));
             } else {
+                helpers += usize::from(item.kind != b"use");
                 text.push_str(self.text(item.first, item.last));
             }
         }
@@ -599,6 +638,8 @@ impl<'a> Source<'a> {
             params,
             ret,
             text,
+            helpers,
+            lines: self.text(key, last).lines().count(),
         })
     }
 
@@ -776,6 +817,7 @@ pub fn f(x: u32) -> u32 { let mut s = 0; for i in 0..N { s += P::new(i as u32).x
         for part in ["serde", "UNUSED", "fn unused", "mod tests", "#!["] {
             assert!(!f.text.contains(part), "`{part}` in:\n{}", f.text);
         }
+        assert_eq!((f.helpers, f.lines), (8, 1));
     }
 
     #[test]

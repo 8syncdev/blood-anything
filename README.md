@@ -28,6 +28,7 @@ blood-anything wrap loudest
 For your own function:
 
 ```sh
+blood-anything scan src                      # what can be ported here?
 blood-anything new loudest --from src/audio.rs --fn loudest
 # write the port in blood/loudest/port.blood
 blood-anything gate loudest
@@ -45,6 +46,7 @@ stop. To install it, copy that folder into your agent's skills directory, for ex
 | Command | What it does |
 |---|---|
 | `doctor` | Finds Blood (`BLOOD_BIN`, then `PATH`), rustc and Clang, and builds a tiny program and DLL. Exits 1 if something required is missing |
+| `scan` | Lists the functions under a directory that `new` accepts, and counts what stands in the way of the others. It reads signatures and names only; `new` then compiles the function |
 | `new` | Creates `blood/<name>/` with a copy of your file and a stub with the matching `@export`. The stub traps, so it fails |
 | `check` | Runs both on edge inputs, seeded random inputs and long slices, compares bit for bit (any NaN equals any NaN), and shrinks a failure |
 | `bench` | Runs `check`, then times both. Says `keep Rust` unless Blood is clearly faster |
