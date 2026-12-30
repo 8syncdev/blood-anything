@@ -8,10 +8,7 @@ fn rust_params(f: &Function) -> (String, String) {
         .params
         .iter()
         .enumerate()
-        .map(|(i, p)| match p.slice {
-            true => format!("p{i}: &[{}]", p.ty.rust()),
-            false => format!("p{i}: {}", p.ty.rust()),
-        })
+        .map(|(i, p)| format!("p{i}: {}", p.rust()))
         .collect();
     let names: Vec<String> = (0..f.params.len()).map(|i| format!("p{i}")).collect();
     (decls.join(", "), names.join(", "))
@@ -142,7 +139,11 @@ pub fn harness(f: &Function, export: &str) -> String {
         .iter()
         .enumerate()
         .map(|(i, p)| {
-            if p.slice {
+            if p.text {
+                format!(
+                    "    let p{i} = String::from_utf8(list(it.next().unwrap()).map(|x| x as u8).collect()).unwrap();\n"
+                )
+            } else if p.slice {
                 format!(
                     "    let p{i}: Vec<{}> = list(it.next().unwrap()).map(|x| {}).collect();\n",
                     p.ty.rust(),
@@ -159,9 +160,10 @@ pub fn harness(f: &Function, export: &str) -> String {
     let types: Vec<String> = f
         .params
         .iter()
-        .map(|p| match p.slice {
-            true => format!("Vec<{}>", p.ty.rust()),
-            false => p.ty.rust().to_string(),
+        .map(|p| match (p.text, p.slice) {
+            (true, _) => "String".to_string(),
+            (false, true) => format!("Vec<{}>", p.ty.rust()),
+            (false, false) => p.ty.rust().to_string(),
         })
         .collect();
     let names: Vec<String> = (0..f.params.len()).map(|i| format!("p{i}")).collect();
@@ -337,10 +339,7 @@ fn bench(port: port::Port, cases: &[Case], samples: u64, at_least: u64, budget_m
         sig = f
             .params
             .iter()
-            .map(|p| match p.slice {
-                true => format!("&[{}]", p.ty.rust()),
-                false => p.ty.rust().to_string(),
-            })
+            .map(|p| p.rust())
             .collect::<Vec<_>>()
             .join(", "),
         borrowed = borrowed.join(", "),

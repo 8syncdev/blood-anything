@@ -7,7 +7,7 @@ description: Port a single Rust function to Blood behind a C ABI and compare it 
 
 ## Use it when
 
-- One top-level Rust function, needing nothing outside its file but `std`, takes scalars or `&[T]` of scalars and returns a
+- One top-level Rust function, needing nothing outside its file but `std`, takes scalars, `&[T]` of scalars or `&str` and returns a
   scalar. `new` refuses anything else; do not reshape the user's code to get past it.
 - Windows x64, with the `blood-anything` binary built.
 

@@ -102,6 +102,19 @@ pub struct Param {
     pub name: String,
     pub ty: Ty,
     pub slice: bool,
+    /// `&str`: a slice of `u8` that always holds UTF-8.
+    pub text: bool,
+}
+
+impl Param {
+    /// The type as the Rust original declares it.
+    pub fn rust(&self) -> String {
+        match (self.text, self.slice) {
+            (true, _) => "&str".into(),
+            (false, true) => format!("&[{}]", self.ty.rust()),
+            (false, false) => self.ty.rust().into(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -123,10 +136,7 @@ impl Function {
         let params: Vec<String> = self
             .params
             .iter()
-            .map(|p| match p.slice {
-                true => format!("{}: &[{}]", p.name, p.ty.rust()),
-                false => format!("{}: {}", p.name, p.ty.rust()),
-            })
+            .map(|p| format!("{}: {}", p.name, p.rust()))
             .collect();
         format!(
             "{}({}) -> {}",
@@ -836,16 +846,18 @@ impl<'a> Source<'a> {
                 ));
             }
             let compact: String = ty.split_whitespace().collect();
+            let text = compact == "&str";
             let (inner, slice) = match compact.strip_prefix("&[").and_then(|t| t.strip_suffix(']'))
             {
                 Some(inner) => (inner, true),
+                None if text => ("u8", true),
                 None => (compact.as_str(), false),
             };
             let ty = Ty::parse(inner).ok_or_else(|| {
                 refusal(
                     format!("parameter type `{}`", ty.trim()),
                     format!(
-                        "parameter `{pname}` has unsupported type `{}` (supported: integers, floats, bool, `&[T]` of those)",
+                        "parameter `{pname}` has unsupported type `{}` (supported: integers, floats, bool, `&[T]` of those, `&str`)",
                         ty.trim()
                     ),
                 )
@@ -854,6 +866,7 @@ impl<'a> Source<'a> {
                 name: pname.to_string(),
                 ty,
                 slice,
+                text,
             });
         }
         if params.is_empty() {
@@ -910,7 +923,7 @@ mod tests {
     fn refuses_what_it_does_not_support() {
         for src in [
             "fn f<T>(x: T) -> u8 {0}",
-            "fn f(x: &str) -> u8 {0}",
+            "fn f(x: &mut str) -> u8 {0}",
             "fn f(x: &mut [u8]) -> u8 {0}",
             "fn f(x: Vec<u8>) -> u8 {0}",
             "fn f(x: u128) -> u8 {0}",

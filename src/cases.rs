@@ -140,13 +140,145 @@ fn slice_edges(ty: Ty, rng: &mut Rng) -> Vec<Vec<u64>> {
     out
 }
 
+/// The bytes of a string, one per value.
+fn bytes(text: &str) -> Vec<u64> {
+    text.bytes().map(u64::from).collect()
+}
+
+/// The string back from its bytes. The inputs made here are always UTF-8.
+pub fn text(bytes: &[u64]) -> String {
+    bytes
+        .iter()
+        .map(|&b| b as u8)
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("UTF-8")
+}
+
+/// Characters that text code gets wrong: 1 to 4 bytes long, white space outside ASCII, marks that
+/// join the letter before them, letters whose upper or lower case has another length, digits and
+/// signs, and the limits around the surrogate gap.
+const CHARS: [char; 44] = [
+    'a',
+    'z',
+    'A',
+    'Z',
+    '0',
+    '9',
+    ' ',
+    ' ',
+    '\t',
+    '\n',
+    '\r',
+    '\0',
+    '\x0b',
+    '\x1b',
+    '\x7f',
+    '"',
+    '\'',
+    '\\',
+    '/',
+    '.',
+    ',',
+    '-',
+    '+',
+    '_',
+    '%',
+    '<',
+    '&',
+    '\u{85}',
+    '\u{a0}',
+    '\u{2028}',
+    '\u{3000}',
+    '\u{200b}',
+    '\u{feff}',
+    '\u{301}',
+    'é',
+    'ß',
+    'İ',
+    'ế',
+    'đ',
+    '٣',
+    '日',
+    '\u{d7ff}',
+    '\u{1f600}',
+    '\u{10ffff}',
+];
+
+fn random_char(rng: &mut Rng) -> char {
+    match rng.below(8) {
+        0..=3 => char::from(b' ' + rng.below(95) as u8),
+        4..=6 => CHARS[rng.below(CHARS.len() as u64) as usize],
+        _ => char::from_u32(rng.below(0x11_0000) as u32).unwrap_or('\u{fffd}'),
+    }
+}
+
+/// Random characters up to `len` bytes.
+fn random_text(len: usize, rng: &mut Rng) -> Vec<u64> {
+    let mut out = String::with_capacity(len);
+    loop {
+        let c = random_char(rng);
+        if out.len() + c.len_utf8() > len {
+            return bytes(&out);
+        }
+        out.push(c);
+    }
+}
+
+fn text_edges(rng: &mut Rng) -> Vec<Vec<u64>> {
+    let mut out: Vec<String> = [
+        "",
+        "  ",
+        " a ",
+        "a b",
+        "a  b",
+        "\r\n",
+        "a\nb\n",
+        "0",
+        "-1",
+        "+1",
+        "007",
+        "1.5",
+        "1e9",
+        "4294967296",
+        "9223372036854775808",
+        "true",
+        "a,b,,c",
+        "a=b",
+        "/a/../b",
+        "e\u{301}",
+        "Tiếng Việt",
+        "\u{1f468}\u{200d}\u{1f469}",
+    ]
+    .map(String::from)
+    .into();
+    out.extend(CHARS.iter().map(char::to_string));
+    out.extend(["a", " ", "\u{a0}", "\u{10ffff}"].map(|c| c.repeat(1000)));
+    let mut out: Vec<Vec<u64>> = out.iter().map(|t| bytes(t)).collect();
+    out.extend(LENGTHS.map(|n| random_text(n, rng)));
+    out
+}
+
+/// Ordinary text of about `len` bytes, for timing.
+pub fn prose(len: usize) -> Arg {
+    const LINE: &str =
+        "The quick brown fox, 42 years old, jumps over the lazy dog.\nMột dòng tiếng Việt.\n";
+    let mut end = len % LINE.len();
+    while !LINE.is_char_boundary(end) {
+        end -= 1;
+    }
+    Arg::Many(bytes(&(LINE.repeat(len / LINE.len()) + &LINE[..end])))
+}
+
 /// Deterministic edge inputs: the full product when it is small, a sample of it when it is not.
 pub fn edge_inputs(params: &[Param], rng: &mut Rng) -> Vec<Vec<Arg>> {
     const LIMIT: usize = 2000;
     let pools: Vec<Vec<Arg>> = params
         .iter()
         .map(|p| {
-            if p.slice {
+            if p.text {
+                text_edges(rng).into_iter().map(Arg::Many).collect()
+            } else if p.slice {
                 slice_edges(p.ty, rng).into_iter().map(Arg::Many).collect()
             } else {
                 let mut v = edges(p.ty);
@@ -215,6 +347,13 @@ pub fn long_inputs(params: &[Param], seed: u64) -> impl Iterator<Item = Vec<Arg>
             params
                 .iter()
                 .map(|p| {
+                    if p.text {
+                        return Arg::Many(match fill {
+                            0 => bytes(&"\u{10ffff}".repeat(len / 4)),
+                            1 => bytes(&"\0".repeat(len)),
+                            _ => random_text(len, &mut rng),
+                        });
+                    }
                     let mut value = || match fill {
                         0 => largest(p.ty),
                         1 => smallest(p.ty),
@@ -263,6 +402,9 @@ pub fn random_input(params: &[Param], rng: &mut Rng) -> Vec<Arg> {
                 1..=8 => rng.below(9),
                 _ => rng.below(81),
             };
+            if p.text {
+                return Arg::Many(random_text(n as usize, rng));
+            }
             let constant = random_value(p.ty, rng);
             let mode = rng.below(4);
             Arg::Many(
@@ -335,6 +477,28 @@ fn simpler_values(ty: Ty, v: u64) -> Vec<u64> {
     out
 }
 
+/// The text without some of its characters, then with one of them replaced by `a`.
+fn simpler_texts(v: &[u64]) -> impl Iterator<Item = String> + use<> {
+    let text: Vec<char> = text(v).chars().collect();
+    let n = text.len();
+    let all = text.clone();
+    let cuts = std::iter::successors(Some(n), |cut| Some(cut / 2))
+        .take_while(|&cut| cut > 0)
+        .flat_map(move |cut| (0..n).step_by(cut).take(40).map(move |from| (from, cut)))
+        .map(move |(from, cut)| {
+            let to = (from + cut).min(n);
+            all[..from].iter().chain(&all[to..]).collect()
+        });
+    let plain = (0..n.min(40))
+        .filter(|&at| text[at] != 'a')
+        .collect::<Vec<_>>();
+    cuts.chain(plain.into_iter().map(move |at| {
+        let mut t = text.clone();
+        t[at] = 'a';
+        t.into_iter().collect()
+    }))
+}
+
 /// Candidates that are smaller than `case`, biggest cuts first. Built on demand,
 /// because a long case has hundreds of them.
 pub fn simpler<'a>(params: &'a [Param], case: &'a [Arg]) -> impl Iterator<Item = Vec<Arg>> + 'a {
@@ -353,6 +517,9 @@ pub fn simpler<'a>(params: &'a [Param], case: &'a [Arg]) -> impl Iterator<Item =
                         .into_iter()
                         .map(move |c| with(i, Arg::One(c))),
                 ),
+                Arg::Many(v) if p.text => {
+                    Box::new(simpler_texts(v).map(move |t| with(i, Arg::Many(bytes(&t)))))
+                }
                 Arg::Many(v) => {
                     let cuts = std::iter::successors(Some(v.len()), |cut| Some(cut / 2))
                         .take_while(|&cut| cut > 0)

@@ -140,8 +140,19 @@ fn stub(name: &str, f: &Function) -> String {
         t if t.is_float() => "0.0",
         _ => "0",
     };
+    let text: String = f
+        .params
+        .iter()
+        .filter(|p| p.text)
+        .map(|p| {
+            format!(
+                "/// `{}` holds the bytes of a `&str`: always valid UTF-8.\n",
+                p.name
+            )
+        })
+        .collect();
     format!(
-        "/// Port of `{}` from original.rs.\nnamespace {name}\n\n@export(\"{}\")\npub fn port({}) -> {} {{\n    // Write the port here. It traps until you do, so `check` fails.\n    assert false\n    {zero}\n}}\n",
+        "/// Port of `{}` from original.rs.\n{text}namespace {name}\n\n@export(\"{}\")\npub fn port({}) -> {} {{\n    // Write the port here. It traps until you do, so `check` fails.\n    assert false\n    {zero}\n}}\n",
         f.name,
         export_name(name),
         params.join(", "),
