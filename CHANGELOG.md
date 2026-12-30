@@ -7,3 +7,9 @@
 - `--help`, `-h`, `<command> --help` and `--version`.
 - Agent skill in `skills/blood-anything/`.
 - Sponsor button and notes on how the project was built.
+- `wrap` points at a copy of the passed DLL named after its hash, so a later gate cannot change an
+  app that is already built.
+- `wrap` refuses when `meta.txt` or the chosen function changed after the gate.
+- The `unsafe` refusal reads whole files, including `.blood` files under `build/`.
+- Killing the tool on Windows also kills the processes it started.
+- `check` also compares on slices of 65536 and 131072 elements.

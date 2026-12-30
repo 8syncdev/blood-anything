@@ -2,12 +2,13 @@
 
 mod cases;
 mod glue;
+mod job;
 mod project;
 mod run;
 mod sig;
 
 use std::fs;
-use std::path::Path;
+use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
@@ -25,6 +26,9 @@ options for check, bench, gate:
   --seed <n> (1)   --cases <random inputs> (2000)   --timeout-ms <n> (2000)";
 
 fn main() -> ExitCode {
+    if let Err(e) = job::kill_children_with_us() {
+        eprintln!("warning: if this process is killed, a running port may keep running: {e}");
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args[..] {
@@ -238,9 +242,11 @@ fn gate(name: &str, options: &Options) -> Result<(), String> {
     let hashes = project.hashes()?;
     let blood = version(find_blood()?.as_os_str())?;
     let head = format!(
-        "{{\n  \"tool\": \"blood-anything {}\",\n  \"blood\": {},\n  \"original_fnv1a64\": \"{}\",\n  \"port_fnv1a64\": \"{}\",\n  \"seed\": {},\n  \"random_cases\": {},\n",
+        "{{\n  \"tool\": \"blood-anything {}\",\n  \"blood\": {},\n  \"function\": {},\n  \"function_fnv1a64\": \"{}\",\n  \"original_fnv1a64\": \"{}\",\n  \"port_fnv1a64\": \"{}\",\n  \"seed\": {},\n  \"random_cases\": {},\n",
         env!("CARGO_PKG_VERSION"),
         json_string(&blood),
+        json_string(&project.function.name),
+        project.function_hash(),
         hashes.original,
         hashes.port,
         options.seed,
@@ -300,6 +306,12 @@ fn wrap(name: &str) -> Result<(), String> {
     if field(&report, "passed") != Some("true") {
         return refuse("the last gate failed");
     }
+    // meta.txt picks the function, so the report must be about that one.
+    if field(&report, "function") != Some(&project.function.name)
+        || field(&report, "function_fnv1a64") != Some(&project.function_hash())
+    {
+        return refuse("meta.txt or the function it names changed after the gate");
+    }
     let hashes = project.hashes()?;
     if field(&report, "original_fnv1a64") != Some(&hashes.original) {
         return refuse("original.rs changed after the gate");
@@ -308,13 +320,15 @@ fn wrap(name: &str) -> Result<(), String> {
         return refuse("a .blood file changed after the gate");
     }
     project.refuse_unsafe()?;
-    let dll = project.dir.join("build/gate").join(format!("{name}.dll"));
-    let tested = fs::read(&dll)
-        .is_ok_and(|bytes| field(&report, "dll_fnv1a64") == Some(hash(&bytes).as_str()));
-    if !tested {
+    let built = project.dir.join("build/gate").join(format!("{name}.dll"));
+    let Ok(bytes) = fs::read(&built) else {
+        return refuse("the DLL that passed the gate is gone");
+    };
+    let dll_hash = hash(&bytes);
+    if field(&report, "dll_fnv1a64") != Some(&dll_hash) {
         return refuse("the DLL is not the one that passed the gate");
     }
-    let dll = absolute(Path::new(&dll))?;
+    let dll = publish(&project, &bytes, &dll_hash)?;
     write(
         &out,
         &glue::wrapper(
@@ -328,4 +342,30 @@ fn wrap(name: &str) -> Result<(), String> {
         println!("note: the gate measured `keep Rust`. The wrapper is not a speed-up.");
     }
     Ok(())
+}
+
+/// Stores a passed DLL under its hash, where no later build writes. A wrapper that is
+/// already compiled keeps loading the file it was generated with.
+fn publish(project: &Project, bytes: &[u8], dll_hash: &str) -> Result<PathBuf, String> {
+    let dir = project.dir.join("build/passed");
+    let dll = dir.join(format!("{}-{dll_hash}.dll", project.name));
+    let fail = |e: std::io::Error| format!("cannot write {}: {e}", dll.display());
+    match fs::read(&dll) {
+        Ok(old) if old == bytes => {}
+        Ok(_) => {
+            return Err(format!(
+                "{} exists with other content. Delete it and run `wrap` again",
+                dll.display()
+            ));
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(&dir).map_err(fail)?;
+            // Renamed into place, so a half written DLL never has the final name.
+            let partial = dll.with_extension(format!("{}.tmp", std::process::id()));
+            fs::write(&partial, bytes).map_err(fail)?;
+            fs::rename(&partial, &dll).map_err(fail)?;
+        }
+        Err(e) => return Err(fail(e)),
+    }
+    absolute(&dll)
 }

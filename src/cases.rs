@@ -188,6 +188,69 @@ pub fn edge_inputs(params: &[Param], rng: &mut Rng) -> Vec<Vec<Arg>> {
     out
 }
 
+/// Slice lengths far past the random ones, where narrow accumulators overflow.
+const LONG_LENGTHS: [usize; 2] = [65536, 131072];
+
+/// Long slices filled with the largest value, the smallest, then the whole range.
+/// Integer scalars are a sixteenth of the length, then the length, like window sizes.
+/// Built one at a time: each case holds up to 131072 values per slice.
+pub fn long_inputs(params: &[Param], seed: u64) -> impl Iterator<Item = Vec<Arg>> + '_ {
+    let integer = |p: &Param| !p.ty.is_float() && p.ty != Ty::Bool;
+    let has_slice = params.iter().any(|p| p.slice);
+    let divisors: &[usize] = if params.iter().any(|p| !p.slice && integer(p)) {
+        &[16, 1]
+    } else {
+        &[1]
+    };
+    let mut rng = Rng(seed);
+    LONG_LENGTHS
+        .into_iter()
+        .filter(move |_| has_slice)
+        .flat_map(move |len| {
+            divisors
+                .iter()
+                .flat_map(move |&d| (0..3).map(move |fill| (len, d, fill)))
+        })
+        .map(move |(len, divisor, fill)| {
+            params
+                .iter()
+                .map(|p| {
+                    let mut value = || match fill {
+                        0 => largest(p.ty),
+                        1 => smallest(p.ty),
+                        _ => fit(p.ty, rng.next()),
+                    };
+                    if p.slice {
+                        Arg::Many((0..len).map(|_| value()).collect())
+                    } else if integer(p) {
+                        Arg::One(((len / divisor) as u64).min(largest(p.ty)))
+                    } else {
+                        Arg::One(value())
+                    }
+                })
+                .collect()
+        })
+}
+
+fn largest(ty: Ty) -> u64 {
+    match ty {
+        Ty::Bool => 1,
+        Ty::F32 => f32::MAX.to_bits() as u64,
+        Ty::F64 => f64::MAX.to_bits(),
+        _ => u64::MAX >> (64 - ty.bits() + ty.is_signed() as u32),
+    }
+}
+
+fn smallest(ty: Ty) -> u64 {
+    match ty {
+        Ty::F32 => f32::MIN.to_bits() as u64,
+        Ty::F64 => f64::MIN.to_bits(),
+        // Two's complement minimum, already sign extended.
+        t if t.is_signed() => !largest(t),
+        _ => 0,
+    }
+}
+
 pub fn random_input(params: &[Param], rng: &mut Rng) -> Vec<Arg> {
     let mut case: Vec<Arg> = params
         .iter()
@@ -272,40 +335,45 @@ fn simpler_values(ty: Ty, v: u64) -> Vec<u64> {
     out
 }
 
-/// Candidates that are smaller than `case`, biggest cuts first.
-pub fn simpler(params: &[Param], case: &[Arg]) -> Vec<Vec<Arg>> {
-    let mut out = Vec::new();
-    let mut with = |i: usize, a: Arg| {
-        let mut c = case.to_vec();
-        c[i] = a;
-        out.push(c);
+/// Candidates that are smaller than `case`, biggest cuts first. Built on demand,
+/// because a long case has hundreds of them.
+pub fn simpler<'a>(params: &'a [Param], case: &'a [Arg]) -> impl Iterator<Item = Vec<Arg>> + 'a {
+    let with = move |i: usize, a: Arg| {
+        let mut c: Vec<Arg> = Vec::with_capacity(case.len());
+        c.extend_from_slice(&case[..i]);
+        c.push(a);
+        c.extend_from_slice(&case[i + 1..]);
+        c
     };
-    for (i, (p, a)) in params.iter().zip(case).enumerate() {
-        match a {
-            Arg::One(v) => simpler_values(p.ty, *v)
-                .into_iter()
-                .for_each(|c| with(i, Arg::One(c))),
-            Arg::Many(v) => {
-                let mut cut = v.len();
-                while cut > 0 {
-                    for from in (0..v.len()).step_by(cut).take(40) {
-                        let mut s = v.clone();
-                        s.drain(from..(from + cut).min(v.len()));
-                        with(i, Arg::Many(s));
-                    }
-                    cut /= 2;
-                }
-                for at in 0..v.len().min(40) {
-                    for c in simpler_values(p.ty, v[at]) {
-                        let mut s = v.clone();
-                        s[at] = c;
-                        with(i, Arg::Many(s));
-                    }
+    params.iter().zip(case).enumerate().flat_map(
+        move |(i, (p, a))| -> Box<dyn Iterator<Item = Vec<Arg>> + 'a> {
+            match a {
+                Arg::One(v) => Box::new(
+                    simpler_values(p.ty, *v)
+                        .into_iter()
+                        .map(move |c| with(i, Arg::One(c))),
+                ),
+                Arg::Many(v) => {
+                    let cuts = std::iter::successors(Some(v.len()), |cut| Some(cut / 2))
+                        .take_while(|&cut| cut > 0)
+                        .flat_map(move |cut| {
+                            (0..v.len()).step_by(cut).take(40).map(move |from| {
+                                let to = (from + cut).min(v.len());
+                                with(i, Arg::Many([&v[..from], &v[to..]].concat()))
+                            })
+                        });
+                    let values = (0..v.len().min(40)).flat_map(move |at| {
+                        simpler_values(p.ty, v[at]).into_iter().map(move |c| {
+                            let mut s = v.clone();
+                            s[at] = c;
+                            with(i, Arg::Many(s))
+                        })
+                    });
+                    Box::new(cuts.chain(values))
                 }
             }
-        }
-    }
-    out
+        },
+    )
 }
 
 #[cfg(test)]

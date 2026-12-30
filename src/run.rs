@@ -260,23 +260,35 @@ pub fn check(project: &Project, out: &Path, options: &Options) -> Result<Passed,
     let mut rng = Rng(options.seed);
     let edges = cases::edge_inputs(&f.params, &mut rng);
     let edge_count = edges.len();
+    let long_from = edge_count + options.cases as usize;
     let inputs = edges
         .into_iter()
-        .chain((0..options.cases).map(|_| cases::random_input(&f.params, &mut rng)));
+        .chain((0..options.cases).map(|_| cases::random_input(&f.params, &mut rng)))
+        .chain(cases::long_inputs(&f.params, options.seed));
     let (mut compared, mut skipped, mut example) = (0, 0, None);
     for (index, case) in inputs.enumerate() {
-        match harness.run(f.ret, &case, options.timeout)? {
+        let (kind, timeout) = if index < edge_count {
+            ("edge", options.timeout)
+        } else if index < long_from {
+            ("random", options.timeout)
+        } else {
+            ("long", options.timeout.max(LONG_TIMEOUT))
+        };
+        match harness.run(f.ret, &case, timeout)? {
             Outcome::Same => compared += 1,
             Outcome::OriginalPanicked(message) => {
                 skipped += 1;
                 example.get_or_insert_with(|| (message, show_input(f, &case)));
             }
             Outcome::Failed(failure) => {
-                let kind = if index < edge_count { "edge" } else { "random" };
-                let (case, failure) = shrink(&mut harness, f, case, failure, options)?;
+                let limits = Options {
+                    timeout,
+                    ..*options
+                };
+                let (case, failure) = shrink(&mut harness, f, case, failure, &limits)?;
                 return Err(format!(
                     "{}\nfound on {kind} input #{index}, seed {}; shrunk to:\n{}rerun: blood-anything check {} --seed {} --cases {}",
-                    describe(f.ret, &failure, options),
+                    describe(f.ret, &failure, &limits),
                     options.seed,
                     show_input(f, &case),
                     project.name,
@@ -332,26 +344,37 @@ fn shrink(
     mut failure: Failure,
     options: &Options,
 ) -> Result<(Vec<Arg>, Failure), String> {
-    // Every hang costs a full timeout.
+    let values: usize = case
+        .iter()
+        .map(|a| match a {
+            Arg::Many(v) => v.len(),
+            Arg::One(_) => 1,
+        })
+        .sum();
+    // Every hang costs a full timeout, and every run of a long input costs a lot too.
     let mut attempts = if matches!(failure, Failure::Hang) {
         20
+    } else if values > 10_000 {
+        100
     } else {
         1000
     };
-    'smaller: loop {
+    loop {
+        let mut smaller = None;
         for candidate in cases::simpler(&f.params, &case) {
             if attempts == 0 {
-                break 'smaller;
+                break;
             }
             attempts -= 1;
             if let Outcome::Failed(next) = harness.run(f.ret, &candidate, options.timeout)?
                 && next.same_kind(&failure)
             {
-                (case, failure) = (candidate, next);
-                continue 'smaller;
+                smaller = Some((candidate, next));
+                break;
             }
         }
-        break;
+        let Some(found) = smaller else { break };
+        (case, failure) = found;
     }
     Ok((case, failure))
 }
@@ -392,6 +415,9 @@ impl Bench {
 }
 
 const SAMPLES: usize = 31;
+
+/// The least time one long input gets: it is far more work than a random one.
+const LONG_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Larger, ordinary inputs: long slices, and scalars that do some work with them.
 fn bench_inputs(f: &Function, seed: u64) -> Vec<Vec<Arg>> {
@@ -439,7 +465,7 @@ pub fn bench(project: &Project, passed: &mut Passed, options: &Options) -> Resul
     let harness = &mut passed.harness;
     let mut kept = Vec::new();
     for case in bench_inputs(f, options.seed) {
-        match harness.run(f.ret, &case, options.timeout.max(Duration::from_secs(30)))? {
+        match harness.run(f.ret, &case, options.timeout.max(LONG_TIMEOUT))? {
             Outcome::Same => kept.push(case),
             Outcome::OriginalPanicked(_) => {}
             Outcome::Failed(failure) => {

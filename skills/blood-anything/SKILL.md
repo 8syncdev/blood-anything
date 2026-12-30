@@ -30,7 +30,9 @@ a passing gate only covers the inputs it tried. Say so and keep Rust.
 5. `blood-anything gate <name>`.
 6. On failure, read the shrunk input it prints, explain why the two sides differ, then fix the
    port. To repeat the run: `blood-anything check <name> --seed <n> --cases <n>`.
-7. When the gate passes, read its verdict, then `blood-anything wrap <name>`.
+7. When the gate passes, read its verdict, then `blood-anything wrap <name>`. The wrapper keeps
+   using the DLL it was generated with. After any later change, gate, wrap and rebuild the app; a
+   failed gate does not switch a built app back to Rust (`BLOOD_ANYTHING_OFF=1` does).
 
 `check` and `bench` run the comparison and the timing on their own. `check`, `bench` and `gate`
 accept `--seed`, `--cases` and `--timeout-ms`.
@@ -43,10 +45,12 @@ accept `--seed`, `--cases` and `--timeout-ms`.
   longer timeout to hide a hang, no edit to `report.json`.
 - Never change the Rust original, or the copy in `original.rs`, to match the port.
 - After 5 failed fix rounds, stop and report the last failing input and what you tried.
-- `port.blood` may not use `unsafe`, `std.Unsafe`, `extern` or other packages.
+- No `.blood` file may contain the words `unsafe`, `Unsafe` or `extern`, not even in a comment or
+  string. Ports cannot use other packages.
 
 ## Report to the user
 
 State the inputs compared and skipped, the seed, the verdict with both timings, and the machine.
 If inputs were skipped because the original panicked, say the port is not tested there. A passing
-gate is evidence about the inputs tried, not about all inputs.
+gate is evidence about the inputs tried, not about all inputs. Slices tried are at most 131072
+elements; the long ones hold one repeated limit or random values.

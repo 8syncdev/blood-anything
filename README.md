@@ -42,16 +42,31 @@ stop. To install it, copy that folder into your agent's skills directory, for ex
 |---|---|
 | `doctor` | Finds Blood (`BLOOD_BIN`, then `PATH`), rustc and Clang, and builds a tiny program and DLL. Exits 1 if something required is missing |
 | `new` | Creates `blood/<name>/` with a copy of your file and a stub with the matching `@export`. The stub traps, so it fails |
-| `check` | Runs both on edge inputs and seeded random inputs, compares bit for bit (any NaN equals any NaN), and shrinks the first failure |
+| `check` | Runs both on edge inputs, seeded random inputs and long slices, compares bit for bit (any NaN equals any NaN), and shrinks a failure |
 | `bench` | Runs `check`, then times both. Says `keep Rust` unless Blood is clearly faster |
-| `gate` | `check` and `bench`, refuses `unsafe` in the port, writes `report.json` with source hashes. Exits 0 only when the check passes. A slower port passes and is reported as slower |
-| `wrap` | After a gate that passed and is still current, writes a Rust module that calls the DLL |
+| `gate` | `check` and `bench`, writes `report.json` with the function name and hashes of the function and sources. Exits 0 only when the check passes. A slower port passes and is reported as slower |
+| `wrap` | Writes a Rust module that calls a copy of the DLL the last gate passed. Refuses if that gate failed, or if the chosen function, `original.rs`, a `.blood` file or the DLL changed since |
 
 Options for `check`, `bench` and `gate`: `--seed` (1), `--cases` random inputs (2000),
 `--timeout-ms` per input (2000).
 
 The port runs in a child process, so a trap, a crash or a hang is reported with the input that
-caused it.
+caused it. On Windows, killing the tool also kills that process.
+
+`check`, `bench`, `gate` and `wrap` refuse the words `unsafe`, `Unsafe` and `extern` in any
+`.blood` file of the package, comments and strings included, also under `build/`.
+
+## What `check` tries
+
+- **Edge inputs:** the limits of each type, and slices of up to 1000 elements.
+- **Random inputs** (`--cases`): slices of up to 80 elements, and 1000 now and then. Values come
+  from the whole range of the type, with small values and limits more often.
+- **Long slices:** 65536 and 131072 elements, filled with the largest value of the type, then the
+  smallest (`false`, `0` or the most negative), then random bits over the whole range. Integer
+  scalars are 1/16 of the length, then the length. Each of these gets at least 30 seconds.
+
+`bench` times 4096 and 65536 element slices with ordinary values only: integers from -100 to 100
+(0 to 200 if unsigned), floats from -1 to 1.
 
 ## What a refusal looks like
 
@@ -73,24 +88,29 @@ original when `BLOOD_ANYTHING_OFF=1`, when the DLL cannot be loaded, and when Bl
 trapped Blood export returns zero and sets a trap code, so the wrapper reads
 `blood_last_trap_code()` right after every call, on the same thread.
 
+`wrap` copies the passed DLL to `build/passed/<name>-<hash>.dll`, and no later build writes over
+it. A program you already built keeps running the port it was built with, also after a later gate
+fails. To move it to a new port, gate, wrap and build again. Deleting `build/` makes it fall back
+to Rust.
+
 The DLL path is written into the file as an absolute path. Generate the wrapper on the machine
 that builds and runs it, and change the `DLL` constant if you move the DLL.
 
 ## The example
 
 `examples/loudest` finds the loudest window of a recording. The port matched the original on the
-2492 inputs of seed 1. It was not faster, so the advice is `keep Rust`.
+2504 inputs of seed 1. It was not faster, so the advice is `keep Rust`.
 
-Three `bench` runs on an AMD Ryzen 9 9950X3D, Windows 11, Blood 0.0.27 (#7bcb4607), rustc 1.97.1,
-while the machine was doing other work (nanoseconds per call, median):
+Three `bench` runs on an AMD Ryzen 9 9950X3D, Windows 11, Blood 0.0.27 (#7bcb4607), rustc 1.97.1
+(nanoseconds per call, median):
 
 | Run | Rust | Blood | Blood/Rust |
 |---|---|---|---|
-| 1 | 54148 | 53888 | 1.00 |
-| 2 | 58148 | 61065 | 1.05 |
-| 3 | 70324 | 81248 | 1.16 |
+| 1 | 38623 | 38003 | 0.98 |
+| 2 | 38982 | 38484 | 0.99 |
+| 3 | 38690 | 38338 | 0.99 |
 
-The spread inside each run was wide, so read these as "no gain", not as an exact ratio.
+A difference this small is below the 5% the tool asks for before it says Blood is faster.
 
 Both sides are built for x86-64-v3. Blood checks integer overflow; Rust is built as in a default
 release build, without overflow checks.
@@ -116,7 +136,8 @@ cannot use `unsafe`, `std.Unsafe`, `extern`, other packages or C code.
 ## What it can't catch
 
 - **Inputs it did not try.** A passing gate says both sides agreed on those inputs, nothing more.
-  Slices tried by `check` are at most 1000 elements (`bench` adds 4096 and 65536).
+  Long slices are only one repeated limit or random bits, at two lengths. No slice is longer than
+  131072, and two long slice parameters always have the same length.
 - **Inputs where the original panics.** They are skipped. There the wrapper returns Blood's answer
   if Blood does not trap, where your Rust would have panicked.
 - **Debug builds.** The comparison uses release behaviour. Arithmetic that wraps in release
@@ -125,9 +146,11 @@ cannot use `unsafe`, `std.Unsafe`, `extern`, other packages or C code.
   wrapper, a stack overflow or access violation ends your program, and a hang never returns. Only
   traps that Blood reports fall back to Rust, and a trapped call leaks the heap memory it held.
 - **Other CPUs, compilers and floating-point libraries** than the ones the gate ran with.
-- **Edits outside the function.** `check` compares the copied function with the one in your file.
-  It does not rebuild anything when Blood or rustc is upgraded, so run `gate` again then.
-- **Tampering.** The hashes in `report.json` detect edits; they are not signatures.
+- **Changes after `wrap`.** An existing wrapper and its DLL are not checked again. If you change
+  your function, the port, Blood or rustc, run `gate` and `wrap` again. A refused `wrap` deletes
+  the generated `.rs` file, but not a program already built from it.
+- **Tampering.** The hashes in `report.json` and in the DLL name detect edits; they are not
+  signatures.
 
 ## Tests
 
@@ -136,7 +159,7 @@ BLOOD_BIN=/c/path/to/blood.exe cargo test
 ```
 
 They use the real compiler and check that wrong ports are refused: off by one, wrong overflow, a
-trap on the empty slice, an endless loop and the unedited stub.
+narrow accumulator, a trap on the empty slice, an endless loop and the unedited stub.
 
 ## Credit
 

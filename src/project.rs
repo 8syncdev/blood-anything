@@ -180,22 +180,26 @@ pub fn create(name: &str, from: &str, function: &str) -> Result<PathBuf, String>
 fn blood_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     for entry in fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))? {
         let path = entry.map_err(|e| e.to_string())?.path();
+        // Blood compiles every source under the package, `build/` included.
         if path.is_dir() {
-            if path.file_name().is_some_and(|n| n != "build") {
-                blood_files(&path, out)?;
-            }
-        } else if path.extension().is_some_and(|e| e == "blood") {
+            blood_files(&path, out)?;
+        } else if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("blood"))
+        {
             out.push(path);
         }
     }
     Ok(())
 }
 
-/// The first use of `unsafe`, `std.Unsafe` or a C import outside `//` comments.
+/// The first `unsafe`, `Unsafe` or `extern` word, anywhere in the text.
+///
+/// Comments and strings count too. Blood runs code inside `"${..}"`, and a partial
+/// reading of its syntax is what would let a use slip through.
 fn unsafe_use(text: &str) -> Option<(usize, &str)> {
     text.lines().enumerate().find_map(|(i, line)| {
-        let code = line.split("//").next().unwrap_or("");
-        code.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        line.split(|c: char| !(c.is_alphanumeric() || c == '_'))
             .find(|w| matches!(*w, "unsafe" | "Unsafe" | "extern"))
             .map(|w| (i + 1, w))
     })
@@ -263,24 +267,27 @@ impl Project {
         })
     }
 
+    /// Identifies the function `meta.txt` picks.
+    pub fn function_hash(&self) -> String {
+        hash(self.function.text.replace("\r\n", "\n").as_bytes())
+    }
+
     pub fn refuse_unsafe(&self) -> Result<(), String> {
         let mut files = Vec::new();
         blood_files(&self.dir, &mut files)?;
-        for file in files {
-            if file.file_name().is_some_and(|n| n == "package.blood") {
-                continue;
-            }
-            let text = read(&file)?;
+        // The manifest of the package is compared as a whole below.
+        let manifest = self.dir.join("package.blood");
+        for file in files.iter().filter(|f| **f != manifest) {
+            let text = read(file)?;
             if let Some((line, word)) = unsafe_use(&text) {
                 return Err(format!(
-                    "{}:{line}: `{word}` is not allowed in a port",
+                    "{}:{line}: `{word}` is not allowed in a port, not even in a comment or string",
                     file.display()
                 ));
             }
         }
         // A changed manifest could pull in C code or packages nobody checked.
-        if read(&self.dir.join("package.blood"))?.replace("\r\n", "\n") != package_text(&self.name)
-        {
+        if read(&manifest)?.replace("\r\n", "\n") != package_text(&self.name) {
             return Err("package.blood differs from the generated one: dependencies and C code are not supported".into());
         }
         Ok(())
