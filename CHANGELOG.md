@@ -24,4 +24,5 @@
   blocks every script on it.
 - `new` takes along the helpers, constants and types of the same file that the function uses, and
   notices when one of them changes.
+- `scan` lists the functions of a project that can be ported, and counts why the others cannot.
 - `SECURITY.md` and private vulnerability reports.
