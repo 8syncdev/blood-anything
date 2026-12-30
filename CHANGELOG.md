@@ -20,3 +20,6 @@
   before it starts and stops sampling after 30 seconds.
 - A Rust original that is too slow is reported with the input and the time waited.
 - Project page in `site/`, written in Blood with blood-web, and pictures in the README.
+- New logo, dark project page with motion that respects reduced-motion settings, and a policy that
+  blocks every script on it.
+- `SECURITY.md` and private vulnerability reports.
