@@ -149,7 +149,10 @@ impl S { fn d(&self) {} fn e(f: fn(u8) -> u8) {} }
         let (place, f) = &scan.ready[0];
         assert_eq!((place.as_str(), f.helpers), ("a.rs:2", 1));
         assert_eq!(f.signature(), "a(x: u8) -> u8");
-        assert_eq!(scan.refused, BTreeMap::from([("parameter type `&str`".into(), 2)]));
+        assert_eq!(
+            scan.refused,
+            BTreeMap::from([("parameter type `&str`".into(), 2)])
+        );
         assert_eq!(scan.nested, 2);
     }
 }
