@@ -582,6 +582,6 @@ pub fn rustc(source: &Path, program: &Path) -> Result<(), String> {
     }
     command.arg("-o").arg(program).arg(source);
     tool_output(&mut command).map(drop).map_err(|e| {
-        format!("rustc refused the original. The function must be self-contained.\n{e}")
+        format!("rustc refused the original. It may use only `std` and items at the top level of its own file.\n{e}")
     })
 }
