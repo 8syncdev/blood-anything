@@ -30,6 +30,12 @@ blood-anything gate loudest
 blood-anything wrap loudest   # writes blood/loudest/loudest_blood.rs
 ```
 
+## Agent skill
+
+`skills/blood-anything/` tells a coding agent when to use the tool, how to run the loop and when to
+stop. To install it, copy that folder into your agent's skills directory, for example
+`.claude/skills/` in your project for Claude Code.
+
 ## Commands
 
 | Command | What it does |
@@ -137,5 +143,15 @@ trap on the empty slice, an endless loop and the unedited stub.
 The record-and-compare idea comes from
 [rust-anything](https://github.com/erkamyaman/rust-anything). No code was copied from it or from
 other projects with a similar name.
+
+## How this was built
+
+Most of the code was written by AI agents, with a person choosing the direction, and it is reviewed
+in a separate session before release.
+
+## Sponsor
+
+You can [sponsor the maintainer on GitHub](https://github.com/sponsors/8syncdev). Sponsorship pays
+for time spent maintaining this tool and trying more platforms.
 
 MIT licensed.
