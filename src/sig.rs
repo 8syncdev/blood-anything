@@ -463,8 +463,9 @@ const PRELUDE: &str = "Self Some None Ok Err Option Result String Vec Box ToStri
     PartialOrd Debug Hash C";
 
 /// Macros whose value depends on how or where the file is compiled.
-const BUILD_MACROS: [&[u8]; 7] = [
+const BUILD_MACROS: [&[u8]; 8] = [
     b"cfg",
+    b"cfg_select",
     b"env",
     b"option_env",
     b"line",
@@ -1016,6 +1017,10 @@ pub fn f(x: u32) -> u32 { let mut s = 0; for i in 0..N { s += P::new(i as u32).x
             (
                 "#[cfg_attr(windows, repr(u8))] enum E { A } fn f(x: u8) -> u8 { E::A as u8 }",
                 "`cfg_attr`",
+            ),
+            (
+                "fn f(x: u8) -> u8 { cfg_select! { windows => { x } _ => { 0 } } }",
+                "`cfg_select`",
             ),
             (
                 "fn f(x: u8) -> u8 { option_env!(\"A\").is_some() as u8 }",

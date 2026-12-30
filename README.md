@@ -165,7 +165,7 @@ indirectly, are taken along with every `use` of `std`. A change in one of them c
 of the function. Refused, because the copy could behave differently from your app:
 
 - a needed item that comes from another file or crate, also through `use ..::*` or a macro call;
-- `#[cfg]`, `cfg!`, `env!`, `line!` and the like, in the function or in something it needs;
+- `#[cfg]`, `cfg!`, `cfg_select!`, `env!`, `line!` and the like, in the function or in something it needs;
 - a `static` that can change between calls, and `thread_local!`. A `static` may hold numbers, `bool`,
   `char`, `&str`, and arrays, slices, tuples and `Option` of them.
 
@@ -181,6 +181,8 @@ cannot use `unsafe`, `std.Unsafe`, `extern`, other packages or C code.
 - **Inputs where the original panics.** They are skipped. There the wrapper returns Blood's answer
   if Blood does not trap, where your Rust would have panicked.
 - **A constant in lower case from `use ..::*`.** In a `match`, the copy reads it as a variable.
+- **A method written in another file.** If `impl P { fn max }` is elsewhere, the copy may call
+  `Ord::max` instead.
 - **A determined author.** The source check reads text and the import check reads names. Neither
   proves what the machine code does. Read a port you did not write before you run it.
 - **Debug builds.** The comparison uses release behaviour. Arithmetic that wraps in release
