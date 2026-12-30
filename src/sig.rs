@@ -327,6 +327,13 @@ pub fn literals(src: &str) -> Literals {
 
 /// Arrays of byte literals, such as `[0x89, b'P', b'N', b'G']`. Longer ones are lookup tables.
 fn byte_arrays(src: &str, masked: &[u8]) -> Vec<Vec<u8>> {
+    let mut code = src.as_bytes().to_vec();
+    for span in opaque(src)
+        .into_iter()
+        .filter(|s| src.as_bytes()[s.start] == b'/')
+    {
+        code[span].fill(b' ');
+    }
     let mut out = Vec::new();
     let mut open = None;
     for (at, &c) in masked.iter().enumerate() {
@@ -338,12 +345,14 @@ fn byte_arrays(src: &str, masked: &[u8]) -> Vec<Vec<u8>> {
                 let bytes: Option<Vec<u8>> = masked[start..at]
                     .split(|&c| c == b',')
                     .map(|part| {
-                        let item = src[from..from + part.len()].trim();
+                        let item = code[from..from + part.len()].trim_ascii();
                         from += part.len() + 1;
                         item
                     })
                     .filter(|item| !item.is_empty())
-                    .map(byte)
+                    // A slice pattern ends where the rest may be anything.
+                    .take_while(|item| !item.ends_with(b".."))
+                    .map(|item| byte(std::str::from_utf8(item).ok()?))
                     .collect();
                 out.extend(bytes.filter(|b| (2..=64).contains(&b.len())));
             }
