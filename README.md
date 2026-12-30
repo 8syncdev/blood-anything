@@ -2,8 +2,8 @@
 
 ![Two grids of 2,504 dots, one dot per input. In the first, Rust and Blood agreed on every input. In the second, a port with one wrong digit is refused at input 43.](site/public/og.png)
 
-Port one Rust function at a time to [Blood](https://github.com/anomalyco/blood), and refuse ports
-that behave differently on the inputs tried.
+Port one Rust function at a time to [Blood](https://github.com/anomalyco/blood), a new programming
+language from Anomaly, and refuse ports that behave differently on the inputs tried.
 
 Blood is **pre-alpha** and changes without backward compatibility. This tool is an early local
 version, tried only on Windows 11 x64 with Blood 0.0.27.

@@ -67,7 +67,8 @@ priv fn page(mut v: web.View<()>) {
             v.div(class: "say") { v =>
                 v.h1 { v => v.text("Port one Rust function to Blood. Catch the answer that changed.") }
                 v.p(class: "lead") { v =>
-                    v.text("blood-anything runs your Rust function and its Blood port on the same inputs and compares the results bit for bit. If one differs, the port is refused.")
+                    v.link("https://github.com/anomalyco/blood") { v => v.text("Blood") }
+                    v.text(" is a new programming language from Anomaly. blood-anything runs your Rust function and its Blood port on the same inputs and compares the results bit for bit. If one differs, the port is refused.")
                 }
                 v.p(class: "go") { v =>
                     v.link(REPO, class: "button") { v => v.text("View the source on GitHub") }
@@ -127,7 +128,11 @@ priv fn page(mut v: web.View<()>) {
         v.section(class: "start") { v =>
             v.attr("id", "start")
             v.h2 { v => v.text("Try the example") }
-            v.p { v => v.text("You need Rust with the Visual Studio C++ build tools, Blood 0.0.27 and Clang. In Git Bash:") }
+            v.p { v =>
+                v.text("You need Rust with the Visual Studio C++ build tools, ")
+                v.link("https://github.com/anomalyco/blood/releases") { v => v.text("Blood 0.0.27") }
+                v.text(" and Clang. In Git Bash:")
+            }
             v.pre(role: "region", label: "Commands to try the example") { v =>
                 v.attr("tabindex", "0")
                 v.code { v =>
@@ -180,7 +185,7 @@ priv fn build() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails {
     let css = site.add_asset("styles.css", "site/styles.css")?
     let head = web.Head {
         title: "blood-anything: port Rust functions to Blood and compare",
-        description: "Runs a Rust function and its Blood port on the same inputs, compares the results bit for bit, and refuses the port if one differs.",
+        description: "Blood is a new programming language. This tool runs a Rust function and its Blood port on the same inputs, compares the results bit for bit, and refuses the port if one differs.",
         canonical: site.canonical("/"),
         icons: web.Icons { svg: site.url("/favicon.svg") },
         color_scheme: "light dark",
