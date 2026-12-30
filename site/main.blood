@@ -1,0 +1,217 @@
+/// Writes the project page into `site/dist` (or the first argument). Run from the repository root.
+namespace site
+
+const REPO: str = "https://github.com/8syncdev/blood-anything"
+const COLUMNS: u64 = 72
+const INPUTS: u64 = 2504
+
+/// One row of round dots, drawn as a dashed line with round ends.
+priv fn dots(name: str, first: u64, count: u64, mut v: web.View<()>) {
+    if count == 0 { return }
+    let at = first
+    let left = count
+    let path = ""
+    while left > 0 {
+        let x = at % COLUMNS
+        let room = COLUMNS - x
+        let n = if left < room { left } else { room }
+        let y = at / COLUMNS * 10 + 5
+        path = "${path}M${x * 10 + 5} ${y}h${(n - 1) * 10}.01"
+        at += n
+        left -= n
+    }
+    v.el("path", class: name) { v => v.attr("d", path) }
+}
+
+/// Every input of a run as one dot. `wrong` is the index that differed; the run stops there.
+priv fn plate(label: str, wrong: u64, mut v: web.View<()>) {
+    let rows = (INPUTS + COLUMNS - 1) / COLUMNS
+    v.el("svg", class: "plate", role: "img", label: label) { v =>
+        v.attr("viewBox", "0 0 ${COLUMNS * 10} ${rows * 10}")
+        if wrong < INPUTS {
+            dots("same", 0, wrong, mut v)
+            dots("untried", wrong + 1, INPUTS - wrong - 1, mut v)
+            dots("wrong", wrong, 1, mut v)
+        } else {
+            dots("same", 0, INPUTS, mut v)
+        }
+    }
+}
+
+priv fn step(command: str, what: str, mut v: web.View<()>) {
+    v.li { v =>
+        v.code { v => v.text(command) }
+        v.p { v => v.text(what) }
+    }
+}
+
+priv fn limit(what: str, more: str, mut v: web.View<()>) {
+    v.li { v =>
+        v.el("strong") { v => v.text(what) }
+        v.text(" ")
+        v.text(more)
+    }
+}
+
+priv fn page(mut v: web.View<()>) {
+    v.header(class: "top") { v =>
+        v.link("./", class: "name") { v => v.text("blood-anything") }
+        v.nav { v =>
+            v.link("#start") { v => v.text("Start") }
+            v.link("#limits") { v => v.text("Limits") }
+            v.link(REPO) { v => v.text("GitHub") }
+        }
+    }
+    v.main { v =>
+        v.section(class: "hero") { v =>
+            v.div(class: "say") { v =>
+                v.h1 { v => v.text("Port one Rust function to Blood. Catch the answer that changed.") }
+                v.p(class: "lead") { v =>
+                    v.link("https://github.com/anomalyco/blood") { v => v.text("Blood") }
+                    v.text(" is a new programming language from Anomaly. blood-anything runs your Rust function and its Blood port on the same inputs and compares the results bit for bit. If one differs, the port is refused.")
+                }
+                v.p(class: "go") { v =>
+                    v.link(REPO, class: "button") { v => v.text("View the source on GitHub") }
+                    v.span { v => v.text("MIT. Pre-alpha, tried only on Windows 11.") }
+                }
+            }
+            v.el("figure") { v =>
+                plate("2504 dots, all filled: both sides agreed on every input.", INPUTS, mut v)
+                v.el("figcaption") { v => v.text("The example port. Each dot is one input, and Rust and Blood agreed on all 2,504.") }
+            }
+        }
+
+        v.section(class: "break") { v =>
+            v.el("figure") { v =>
+                plate("43 filled dots, one red dot, and 2460 empty dots that were never tried.", 43, mut v)
+                v.el("figcaption") { v => v.text("The same port with one digit changed. The run stops at input 43, counting from 0.") }
+            }
+            v.div(class: "say") { v =>
+                v.h2 { v => v.text("One digit wrong") }
+                v.p { v =>
+                    v.text("We changed ")
+                    v.code { v => v.text("i + 1 - window") }
+                    v.text(" to ")
+                    v.code { v => v.text("i + 2 - window") }
+                    v.text(" on purpose. The tool found it, then shrank the input to a single sample.")
+                }
+                v.pre(role: "region", label: "Output of blood-anything check") { v =>
+                    v.attr("tabindex", "0")
+                    v.code { v =>
+                        v.text("$$ blood-anything check loudest\n")
+                        v.el("b") { v => v.text("MISMATCH: Rust returned 0, Blood returned 1") }
+                        v.text("\nfound on edge input #43, seed 1; shrunk to:\n  sound = [1] (length 1)\n  window = 1")
+                    }
+                }
+            }
+        }
+
+        v.section(class: "loop") { v =>
+            v.h2 { v => v.text("One function at a time") }
+            v.el("ol") { v =>
+                step("blood-anything new", "Copies your Rust file and writes a Blood stub with the matching signature. The stub fails until you or your agent write the port.", mut v)
+                step("blood-anything gate", "Tries edge cases, seeded random inputs and long slices on both sides, then times them.", mut v)
+                step("blood-anything wrap", "Writes a Rust module that calls the port that passed. It goes back to your Rust code if the DLL will not load or Blood traps.", mut v)
+            }
+        }
+
+        v.section(class: "speed") { v =>
+            v.h2 { v => v.text("It will tell you to keep Rust") }
+            v.p { v =>
+                v.text("Our own example is not faster in Blood. Over three runs the port took 0.99 times as long as Rust, a gap too small to count, so the advice was ")
+                v.code { v => v.text("keep Rust") }
+                v.text(". Blood has to be at least 5% faster before the tool says so.")
+            }
+            v.p(class: "small") { v => v.text("AMD Ryzen 9 9950X3D, Windows 11, Blood 0.0.27, rustc 1.97.1.") }
+        }
+
+        v.section(class: "start") { v =>
+            v.attr("id", "start")
+            v.h2 { v => v.text("Try the example") }
+            v.p { v =>
+                v.text("You need Rust with the Visual Studio C++ build tools, ")
+                v.link("https://github.com/anomalyco/blood/releases") { v => v.text("Blood 0.0.27") }
+                v.text(" and Clang. In Git Bash:")
+            }
+            v.pre(role: "region", label: "Commands to try the example") { v =>
+                v.attr("tabindex", "0")
+                v.code { v =>
+                    v.text("git clone ${REPO}\ncd blood-anything\nexport BLOOD_BIN=/c/path/to/blood.exe\ncargo build --release\nexport PATH=\"$$PWD/target/release:$$PATH\"\nblood-anything doctor\ncd examples/loudest\nblood-anything gate loudest")
+                }
+            }
+            v.p { v =>
+                v.text("The repository also has a ")
+                v.link("${REPO}/tree/main/skills/blood-anything") { v => v.text("skill for coding agents") }
+                v.text(" that tells them when to use the tool and when to stop.")
+            }
+        }
+
+        v.section(class: "limits") { v =>
+            v.attr("id", "limits")
+            v.h2 { v => v.text("What a pass does not mean") }
+            v.ul { v =>
+                limit("Not a proof.", "Both sides agreed on the inputs that were tried, nothing more.", mut v)
+                limit("Not a sandbox.", "Files, network and clock are refused by checks on the source and the DLL. Someone determined could get around them. Read a port you did not write.", mut v)
+                limit("Numbers only.", "Parameters are integers, floats, booleans and slices of those. No strings, structs or generics.", mut v)
+                limit("Not cheaper to write.", "In a devtune.ai study on Blood 0.0.25, the two strongest models spent about 1.7 times the average of Go, Rust and TypeScript.", mut v)
+            }
+            v.p { v =>
+                v.link("${REPO}#what-it-cant-catch") { v => v.text("Read the full list of limits") }
+                v.text(" or ")
+                v.link("https://devtune.ai/blog/blood-coding-agents-study") { v => v.text("the devtune.ai study") }
+                v.text(".")
+            }
+        }
+    }
+    v.footer { v =>
+        v.p { v =>
+            v.text("This page is one HTML file and one stylesheet written by a Blood program with ")
+            v.link("https://github.com/anomalyco/blood-web") { v => v.text("blood-web") }
+            v.text(". It has no JavaScript and sets no cookies.")
+        }
+        v.p { v =>
+            v.link("https://github.com/sponsors/8syncdev") { v => v.text("Sponsor the maintainer") }
+            v.text(". An independent project, not affiliated with Anomaly.")
+        }
+    }
+}
+
+priv fn build() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let site = web.build.Site.for_subpath(if args.len() > 0 { args[0].clone() } else { "site/dist" }, "/blood-anything")
+    site.clean = true
+    site.origin = "https://8syncdev.github.io"
+    site.public_dir = "site/public"
+    let css = site.add_asset("styles.css", "site/styles.css")?
+    let head = web.Head {
+        title: "blood-anything: port Rust functions to Blood and compare",
+        description: "Blood is a new programming language. This tool runs a Rust function and its Blood port on the same inputs, compares the results bit for bit, and refuses the port if one differs.",
+        canonical: site.canonical("/"),
+        icons: web.Icons { svg: site.url("/favicon.svg") },
+        color_scheme: "light dark",
+        theme_color: "#dcebe6",
+        styles: [css],
+        social: web.Social {
+            card: .LargeImage,
+            site_name: "blood-anything",
+            image: site.canonical("/og.png"),
+        },
+    }
+    site.add_page("/", head) { v => page(mut v) }
+    site.add_raw(".nojekyll", "")
+    let report = site.build()?
+    std.sys.Stdio.write_out(report.format_table())?
+    true
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let ok = try { build()? } catch {
+            e => {
+                std.sys.Stdio.eprintln("site build failed: ${e}")
+                false
+            }
+        }
+        if ok { 0u8 } else { 1u8 }
+    }
+}

@@ -19,3 +19,4 @@
 - Timing no longer takes minutes when one side is far slower than the other. It prints a line
   before it starts and stops sampling after 30 seconds.
 - A Rust original that is too slow is reported with the input and the time waited.
+- Project page in `site/`, written in Blood with blood-web, and pictures in the README.
