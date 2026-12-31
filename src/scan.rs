@@ -37,6 +37,34 @@ fn rust_files(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
+/// Hides the names of a project in a refusal, so that it can be shown to others: `&Customer`
+/// becomes `&_`. Only what Rust itself names stays readable.
+fn anonymous(kind: &str) -> String {
+    const KNOWN: &str = " i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64 bool char str \
+        std core alloc path fs io collections time sync borrow rc cell impl dyn mut const fn for static \
+        String Vec Option Result Box Path PathBuf File Duration Instant HashMap HashSet BTreeMap \
+        BTreeSet VecDeque Cow Rc Arc Mutex RefCell Range Ordering Fn FnMut FnOnce Iterator \
+        IntoIterator AsRef Into From Send Sync Read Write ";
+    let Some((what, ty)) = kind.split_once(" type `") else {
+        return kind.into();
+    };
+    let mut out = format!("{what} type `");
+    let mut rest = ty;
+    while let Some(c) = rest.chars().next() {
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let end = if word(c) {
+            rest.find(|c| !word(c)).unwrap_or(rest.len())
+        } else {
+            c.len_utf8()
+        };
+        let (token, tail) = rest.split_at(end);
+        let hide = (c.is_alphabetic() || c == '_') && !KNOWN.contains(&format!(" {token} "));
+        out.push_str(if hide { "_" } else { token });
+        rest = tail;
+    }
+    out
+}
+
 impl Scan {
     pub fn of(path: &Path) -> Result<Scan, String> {
         let mut files = Vec::new();
@@ -72,6 +100,39 @@ impl Scan {
                 Err(refusal) => *self.refused.entry(refusal.kind).or_default() += 1,
             }
         }
+    }
+
+    /// Markdown for an issue: counts only, without paths, function names or names of the
+    /// project's own types.
+    pub fn report(&self) -> String {
+        let mut reasons = BTreeMap::<String, usize>::new();
+        for (kind, n) in &self.refused {
+            *reasons.entry(anonymous(kind)).or_default() += n;
+        }
+        let refused: usize = reasons.values().sum();
+        let mut reasons: Vec<_> = reasons.into_iter().collect();
+        reasons.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        let mut out = format!(
+            "blood-anything {}, {} files, {} top-level functions\n\n\
+             | Functions | What stands in the way |\n|---:|---|\n\
+             | {} | nothing, can be ported |\n",
+            env!("CARGO_PKG_VERSION"),
+            self.files,
+            self.ready.len() + refused,
+            self.ready.len(),
+        );
+        for (reason, n) in reasons.iter().take(20) {
+            out.push_str(&format!("| {n} | {} |\n", reason.replace('|', "\\|")));
+        }
+        let rest: usize = reasons.iter().skip(20).map(|(_, n)| n).sum();
+        if rest > 0 {
+            out.push_str(&format!("| {rest} | other obstacles |\n"));
+        }
+        out.push_str(&format!(
+            "| {} | not looked at: inside `impl`, `trait` or `mod` |\n",
+            self.nested
+        ));
+        out
     }
 
     pub fn print(&self, all: bool) {
@@ -154,5 +215,29 @@ impl S { fn d(&self) {} fn e(f: fn(u8) -> u8) {} }
             BTreeMap::from([("parameter type `&Path`".into(), 2)])
         );
         assert_eq!(scan.nested, 2);
+    }
+    #[test]
+    fn a_report_tells_obstacles_but_no_names_of_the_project() {
+        let mut scan = Scan::default();
+        scan.add(
+            "src/payroll.rs",
+            "fn salary(x: u8) -> u8 { x }
+fn a(x: &Customer) -> u8 { 0 }
+fn b(x: &Invoice) -> u8 { 0 }
+fn c(x: &'static str, y: u8) -> u8 { 0 }
+fn d(x: u8) -> Result<crm::Lead, String> { todo!() }
+",
+        );
+        let report = scan.report();
+        assert!(
+            report.contains("| 1 | nothing, can be ported |"),
+            "{report}"
+        );
+        assert!(report.contains("| 2 | parameter type `&_` |"), "{report}");
+        assert!(report.contains("`&'static str`"), "{report}");
+        assert!(report.contains("`Result<_::_, String>`"), "{report}");
+        for name in ["payroll", "salary", "Customer", "Invoice", "crm", "Lead"] {
+            assert!(!report.contains(name), "{name} in {report}");
+        }
     }
 }

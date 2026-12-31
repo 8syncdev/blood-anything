@@ -46,14 +46,15 @@ stop. To install it, copy that folder into your agent's skills directory, for ex
 | Command | What it does |
 |---|---|
 | `doctor` | Finds Blood (`BLOOD_BIN`, then `PATH`), rustc and Clang, and builds a tiny program and DLL. Exits 1 if something required is missing |
-| `scan` | Lists the functions under a directory that `new` accepts, and counts what stands in the way of the others. It reads signatures and names only; `new` then compiles the function |
+| `scan` | Lists the functions under a directory that `new` accepts, and counts what stands in the way of the others. It reads signatures and names only; `new` then compiles the function. With `--report` it prints the counts for an issue, without the names of your files, functions and types |
 | `new` | Creates `blood/<name>/` with a copy of your file and a stub with the matching `@export`. The stub traps, so it fails |
 | `check` | Runs both on edge inputs, seeded random inputs and long slices, compares bit for bit (any NaN equals any NaN), and shrinks a failure |
 | `bench` | Runs `check`, then times both. Says `keep Rust` unless Blood is clearly faster |
 | `gate` | `check` and `bench`, writes `report.json` with the function name and hashes of the function and sources. Exits 0 only when the check passes. A slower port passes and is reported as slower |
 | `wrap` | Writes a Rust module that calls a copy of the DLL the last gate passed. Refuses if that gate failed, or if the chosen function, `original.rs`, a `.blood` file or the DLL changed since |
+| `recheck` | Runs `check` on every port under `blood/`, for example after a new Blood release. Names the broken ones and exits 1 if there are any. It replaces no report and no wrapper |
 
-Options for `check`, `bench` and `gate`: `--seed` (1), `--cases` random inputs (2000),
+Options for `check`, `bench`, `gate` and `recheck`: `--seed` (1), `--cases` random inputs (2000),
 `--timeout-ms` per input (2000). The Rust original gets at least 10 seconds per input, and at
 least 30 on long slices and benchmark inputs; raise `--timeout-ms` above that if yours is slower.
 
@@ -221,6 +222,25 @@ BLOOD_BIN=/c/path/to/blood.exe cargo test
 They use the real compiler and check that wrong ports are refused: off by one, wrong overflow, a
 narrow accumulator, a trap on the empty slice, an endless loop and the unedited stub. They also
 check that the known ways to reach a file or the clock are refused.
+
+## Help it improve
+
+Early tools get better from code their authors never saw. The shortest way to help takes a minute:
+
+```sh
+blood-anything scan src --report
+```
+
+It prints how many functions each obstacle blocks, and sends nothing. Paste it into an
+[issue](https://github.com/8syncdev/blood-anything/issues/new/choose), and the largest obstacles get
+worked on first. [CONTRIBUTING.md](CONTRIBUTING.md) covers bugs, code and pull requests.
+
+`skills/improve-blood-anything/` lets a coding agent do a round of that work: measure, take the
+largest obstacle, write a failing test, fix it, prove it. It may not loosen a check to get a pass,
+and a person decides every merge.
+
+When a new Blood comes out, `blood-anything recheck` shows which of your ports it broke. A small
+example of that is useful to the people who make Blood, too.
 
 ## Credit
 
