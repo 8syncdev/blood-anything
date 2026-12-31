@@ -84,6 +84,14 @@ pre b { color: var(--blood-text); }
 
 figure { margin: 0; min-width: 0; }
 figcaption { margin-top: 1rem; max-width: 50ch; line-height: 1.45; }
+/* The video fades into the page, so its edges never show. */
+.scene { mask: linear-gradient(90deg, #0000, #000 7% 93%, #0000), linear-gradient(#0000, #000 7% 93%, #0000); mask-composite: intersect; }
+.scene > * { display: block; width: 100%; height: auto; }
+.scene img { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .scene video { display: none; }
+  .scene img { display: block; }
+}
 .plate { display: block; width: 100%; height: auto; overflow: visible; }
 .plate path { fill: none; stroke: var(--ink); stroke-linecap: round; stroke-dasharray: 0 10; stroke-width: 7; }
 .plate .untried { stroke: var(--empty); stroke-width: 4; }
@@ -114,21 +122,8 @@ figcaption { margin-top: 1rem; max-width: 50ch; line-height: 1.45; }
   .top .mark .rust { animation: from-left 0.8s var(--slam) backwards; }
   .top .mark .blood { animation: from-right 0.8s var(--slam) backwards; }
 
-  /* Rust rows fly in from the left, Blood rows from the right, top to bottom. */
-  .count { animation: tally 2.75s 0.3s linear backwards; }
-  .run g { --d: calc(var(--five, 0) * 0.3s + var(--one, 0) * 0.06s + 0.3s); }
-  .run .rust { animation: from-left 0.7s var(--d) var(--slam) backwards, agree-rust 0.7s var(--d) backwards; }
-  .run .blood { animation: from-right 0.7s var(--d) var(--slam) backwards, agree-blood 0.7s var(--d) backwards; }
-  .run g:nth-child(5n + 2) { --one: 1; }
-  .run g:nth-child(5n + 3) { --one: 2; }
-  .run g:nth-child(5n + 4) { --one: 3; }
-  .run g:nth-child(5n + 5) { --one: 4; }
-  .run g:nth-child(n + 6) { --five: 1; }
-  .run g:nth-child(n + 11) { --five: 2; }
-  .run g:nth-child(n + 16) { --five: 3; }
-  .run g:nth-child(n + 21) { --five: 4; }
-  .run g:nth-child(n + 26) { --five: 5; }
-  .run g:nth-child(n + 31) { --five: 6; }
+  /* The count runs while the rows of the video land. */
+  .count { animation: tally 2.6s 1.9s linear backwards; }
 
   /* The refused run follows the scroll: it counts along, then the halves fly apart. */
   @supports (animation-timeline: view()) {
@@ -142,8 +137,6 @@ figcaption { margin-top: 1rem; max-width: 50ch; line-height: 1.45; }
 }
 @keyframes from-left { from { transform: translateX(-60vw); opacity: 0; } 25% { opacity: 1; } }
 @keyframes from-right { from { transform: translateX(60vw); opacity: 0; } 25% { opacity: 1; } }
-@keyframes agree-rust { from, 45% { stroke: var(--rust); } }
-@keyframes agree-blood { from, 45% { stroke: var(--blood); } }
 @keyframes tally { from { --n: 0; } to { --n: 2892; } }
 @keyframes cut-top { from { transform: translateX(-0.5em); } }
 @keyframes cut-low { from { transform: translate(0.9em, 0.04em); } }
@@ -164,10 +157,18 @@ footer { margin-top: clamp(4.5rem, 10vw, 8rem); padding-block: 2rem 3rem; color:
 footer p { margin-top: 0.5rem; }
 
 @media (min-width: 60rem) {
+  .scene { margin: -4% 0 -2% -6%; }
   .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); }
   .break { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   ol { grid-template-columns: 1fr 1.15fr 1.3fr; }
   .limits ul { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
-@media (max-width: 59.99rem) { .break .say { order: -1; } }
+@media (max-width: 59.99rem) {
+  .break .say { order: -1; }
+  /* The video plays on load, so it comes right after the headline. */
+  .hero { gap: 1.5rem; }
+  .hero .say { display: contents; }
+  .hero figure { order: 1; }
+  .hero :is(.lead, .go) { order: 2; margin-top: 0; }
+}
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
