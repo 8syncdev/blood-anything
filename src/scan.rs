@@ -132,6 +132,12 @@ impl Scan {
             "| {} | not looked at: inside `impl`, `trait` or `mod` |\n",
             self.nested
         ));
+        if self.unreadable > 0 {
+            out.push_str(&format!(
+                "\n{} files left out: not UTF-8\n",
+                self.unreadable
+            ));
+        }
         out
     }
 
