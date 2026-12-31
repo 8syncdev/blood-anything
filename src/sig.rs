@@ -1078,9 +1078,6 @@ impl<'a> Source<'a> {
                 text,
             });
         }
-        if params.is_empty() {
-            return Err("a function with no parameters has no inputs to compare".into());
-        }
 
         let tail = text_of(toks[close].0 + 1, toks[open_body].0);
         let Some(ret) = tail.strip_prefix("->") else {
@@ -1127,6 +1124,13 @@ pub fn find(src: &str, name: &str) -> Result<Function, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_parameterless_functions() {
+        for src in ["fn f() -> u8 {0}", "fn f() -> Vec<u32> { vec![42] }"] {
+            assert!(find(src, "f").unwrap().params.is_empty());
+        }
+    }
 
     #[test]
     fn reads_signature_past_comments_strings_and_lifetimes() {
@@ -1195,7 +1199,6 @@ mod tests {
             "fn f(x: u128) -> u8 {0}",
             "fn f(x: u8) -> (u8, u8) {(0,0)}",
             "fn f(x: u8) {}",
-            "fn f() -> u8 {0}",
             "unsafe fn f(x: u8) -> u8 {0}",
             "async fn f(x: u8) -> u8 {0}",
             "impl A { fn f(self) -> u8 {0} }",

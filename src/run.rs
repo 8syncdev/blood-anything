@@ -311,10 +311,15 @@ pub fn check(project: &Project, out: &Path, options: &Options) -> Result<Passed,
     let literals = sig::literals(&f.text);
     let edges = cases::edge_inputs(&f.params, &literals, &mut rng);
     let edge_count = edges.len();
-    let long_from = edge_count + options.cases as usize;
+    let random_count = if f.params.is_empty() {
+        0
+    } else {
+        options.cases
+    };
+    let long_from = edge_count + random_count as usize;
     let inputs = edges
         .into_iter()
-        .chain((0..options.cases).map(|_| cases::random_input(&f.params, &literals, &mut rng)))
+        .chain((0..random_count).map(|_| cases::random_input(&f.params, &literals, &mut rng)))
         .chain(cases::long_inputs(&f.params, &literals, options.seed));
     let (mut compared, mut skipped, mut example) = (0, 0, None);
     for (index, case) in inputs.enumerate() {
@@ -496,6 +501,9 @@ const LONG_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Larger, ordinary inputs: long slices, and scalars that do some work with them.
 fn bench_inputs(f: &Function, seed: u64) -> Vec<Vec<Arg>> {
+    if f.params.is_empty() {
+        return vec![Vec::new()];
+    }
     let mut rng = Rng(seed);
     let slices = f.params.iter().any(|p| p.slice);
     (0..if slices { 4 } else { 256 })

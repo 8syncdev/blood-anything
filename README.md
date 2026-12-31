@@ -186,8 +186,11 @@ of the function. Refused, because the copy could behave differently from your ap
   `char`, `&str`, and arrays, slices, tuples and `Option` of them.
 
 Refused: generics and lifetimes, `self`, `String` and `Vec` parameters, structs, enums, tuples, `char`,
-`u128`/`i128`, `&mut`, no return value, no parameters, `async`, `unsafe`, `where` clauses. Ports
+`u128`/`i128`, `&mut`, no return value, `async`, `unsafe`, `where` clauses. Ports
 cannot use `unsafe`, `std.Unsafe`, `extern`, other packages or C code.
+
+A function with no parameters has one input case. It must still be deterministic and self-contained.
+Functions that read the clock or a file are outside the tool.
 
 ## What it can't catch
 
