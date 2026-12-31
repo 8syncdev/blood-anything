@@ -85,7 +85,7 @@ pre b { color: var(--blood-text); }
 figure { margin: 0; min-width: 0; }
 figcaption { margin-top: 1rem; max-width: 50ch; line-height: 1.45; }
 /* The video fades into the page, so its edges never show. */
-.scene { margin: -4% -6% -2%; mask: linear-gradient(90deg, #0000, #000 7% 93%, #0000), linear-gradient(#0000, #000 7% 93%, #0000); mask-composite: intersect; }
+.scene { mask: linear-gradient(90deg, #0000, #000 7% 93%, #0000), linear-gradient(#0000, #000 7% 93%, #0000); mask-composite: intersect; }
 .scene > * { display: block; width: 100%; height: auto; }
 .scene img { display: none; }
 @media (prefers-reduced-motion: reduce) {
@@ -157,10 +157,18 @@ footer { margin-top: clamp(4.5rem, 10vw, 8rem); padding-block: 2rem 3rem; color:
 footer p { margin-top: 0.5rem; }
 
 @media (min-width: 60rem) {
+  .scene { margin: -4% 0 -2% -6%; }
   .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); }
   .break { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   ol { grid-template-columns: 1fr 1.15fr 1.3fr; }
   .limits ul { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
-@media (max-width: 59.99rem) { .break .say { order: -1; } }
+@media (max-width: 59.99rem) {
+  .break .say { order: -1; }
+  /* The video plays on load, so it comes right after the headline. */
+  .hero { gap: 1.5rem; }
+  .hero .say { display: contents; }
+  .hero figure { order: 1; }
+  .hero :is(.lead, .go) { order: 2; margin-top: 0; }
+}
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
