@@ -33,3 +33,7 @@
   how much room the result takes.
 - `check` also tries the strings, chars and numbers written in the original.
 - `SECURITY.md` and private vulnerability reports.
+- `scan --report` prints the obstacles as counts for an issue, without the names of your files,
+  functions and types.
+- `recheck` checks every port under `blood/` again, for example after a new Blood release.
+- `CONTRIBUTING.md`, issue forms, and a skill with which an agent improves the tool itself.

@@ -1,0 +1,17 @@
+name: What stops my code
+description: Paste the counts from "scan --report" so the largest obstacles get fixed first
+labels: [enhancement]
+body:
+  - type: textarea
+    id: report
+    attributes:
+      label: Output of "blood-anything scan src --report"
+      description: It holds counts, not code. Read it before you paste it.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: One function you would like to port
+      description: Optional. An invented one with the same signature is best. No private code.
+      render: rust

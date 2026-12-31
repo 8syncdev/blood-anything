@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A bug in Blood itself
+    url: https://github.com/anomalyco/blood
+    about: blood-anything is a separate project. Read Blood's own rules for reports first.

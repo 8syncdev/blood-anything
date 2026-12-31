@@ -1,0 +1,32 @@
+name: Bug
+description: A wrong pass, a wrong refusal, a crash, or a port that a new Blood release broke
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Smallest Rust function and port that show it
+      description: No private code.
+      render: text
+  - type: textarea
+    id: output
+    attributes:
+      label: The command and its output
+      description: It can contain paths. Remove what you do not want to share.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Output of "blood-anything doctor"
+      description: It shows the versions, and paths on your machine. Remove your user name.
+      render: text
+    validations:
+      required: true
