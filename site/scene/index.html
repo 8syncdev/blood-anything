@@ -1,0 +1,40 @@
+<!doctype html><meta charset=utf-8><body style="margin:0;background:#222">
+<script type=importmap>{"imports":{"three":"/node_modules/three/build/three.module.js","three/":"/node_modules/three/"}}</script>
+<script type=module>
+import * as T from 'three';import {RoomEnvironment} from 'three/examples/jsm/environments/RoomEnvironment.js';
+const W=1280,H=960,F=150,q=new URLSearchParams(location.search).get('f'),INPUTS=2892,COLS=68;
+const r=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});r.setSize(W,H,false);document.body.append(r.domElement);
+r.toneMapping=T.NoToneMapping;const page=new T.Color().setStyle('#0c0606');
+const sc=new T.Scene();sc.background=page;sc.fog=new T.Fog(page,11,24);sc.environment=new T.PMREMGenerator(r).fromScene(new RoomEnvironment(),.03).texture;sc.environmentIntensity=.3;
+const key=new T.DirectionalLight('#fff',1.9);key.position.set(-1,6,10);sc.add(key);const rim=new T.PointLight('#ff3b1f',60,18);rim.position.set(3,-1,-4);sc.add(rim);
+const cam=new T.PerspectiveCamera(32,W/H,.1,60);
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+const rust=new T.Color('#f2600f'),blood=new T.Color('#d80a18'),ink=new T.Color('#fff6ec').multiplyScalar(1.5);
+// A drop: a ball below, drawn out to a point above.
+const rad=y=>y<0?Math.sqrt(Math.max(0,1-y*y)):Math.pow(Math.max(0,1-y/1.75),1.15)*(1+.62*y);
+const cut=y=>-.42*(y-.2)+.2*(Math.abs(((y*1.5+9)%2)-1)-.5)*2;
+function half(sign){const out=[];while(out.length<INPUTS){const y=-1+rnd()*2.75,R=rad(y),a=rnd()*6.2832,k=rnd()<.8?1:Math.sqrt(rnd());if(rnd()>R)continue;const x=Math.cos(a)*R*k;if((x-cut(y))*sign<.015)continue;out.push(new T.Vector3(x,y,Math.sin(a)*R*k).multiplyScalar(1.75))}return out}
+const A=half(-1),B=half(1);
+const rows=Math.ceil(INPUTS/COLS),g=.155;
+const cell=i=>new T.Vector3(((i%COLS)-(COLS-1)/2)*g,((rows-1)/2-(i/COLS|0))*g,0);
+const order=s=>s.map((v,i)=>[v,i]).sort((a,b)=>b[0].y-a[0].y+(a[1]-b[1])*1e-5).map(a=>a[0]);
+const from=[order(A),order(B)];
+const geo=new T.IcosahedronGeometry(1,3),mat=new T.MeshPhysicalMaterial({roughness:.28,clearcoat:1,clearcoatRoughness:.3});
+const me=[0,1].map(()=>{const m=new T.InstancedMesh(geo,mat,INPUTS);m.frustumCulled=false;sc.add(m);return m});
+const jit=[...Array(INPUTS)].map(()=>[rnd()-.5,rnd()-.5,rnd()]);
+const m4=new T.Matrix4(),Q=new T.Quaternion(),V=new T.Vector3(),S=new T.Vector3(),C=new T.Color(),E=new T.Euler();
+const cl=x=>Math.min(1,Math.max(0,x)),sm=x=>(x=cl(x),x*x*(3-2*x)),out=x=>1-(1-cl(x))**3;
+function frame(f){const t=f/30,sp=sm((t-.55)/.55),turn=-.5+t*.75-.55*Math.max(0,t-1.1);
+ for(let s=0;s<2;s++){const sg=s?1:-1;E.set(0,turn,sg*-.16*sp);
+  for(let i=0;i<INPUTS;i++){const st=.95+2.5*i/INPUTS+.12*jit[i][2],k=cl((t-st)/.95),e=sm(k),c=cell(i);c.z=.055*c.x*c.x*.55+.55*Math.sin(c.x*.9+c.y*1.1-t*2.2)*Math.exp(-Math.max(0,t-st-.95)*1.1)*(.35+.65*cl(1-(t-4.2)/.8))+.16*Math.sin(c.x*.8+c.y*.9);
+   V.copy(from[s][i]).applyEuler(E);V.x+=sg*(1.15*sp+.75*sm((t-1.2)/1));V.y+=-.35-sg*.22*sp;
+   const arc=Math.sin(Math.PI*e);V.lerp(c,e);V.x+=sg*arc*(1.5+jit[i][0]);V.z+=arc*(2.1+2*jit[i][1]);
+   const hit=cl((t-st-.95)/.4),pop=hit>0&&hit<1?1+.9*(1-hit)**2:1;
+   const z=(.066*(1-e)+.052*e)*pop;S.setScalar(s&&hit>=.05?0:z);
+   me[s].setMatrixAt(i,m4.compose(V,Q,S));C.copy(s?blood:rust);if(hit>0)C.lerp(ink,out(hit*1.6));me[s].setColorAt(i,C)}
+  me[s].instanceMatrix.needsUpdate=true;me[s].instanceColor.needsUpdate=true}
+ const p=sm((t-1)/3.6);cam.position.set(-1.2-5.2*p,.5+3.6*p,11.2+3.1*p);cam.up.set(-.02*p,1,0);cam.lookAt(-.25*p,.05-.1*p,.5*p);r.render(sc,cam)}
+const send=(n)=>new Promise(s=>r.domElement.toBlob(s)).then(b=>fetch('/f/'+n,{method:'POST',body:b}));
+const L=q?q.split(',').map(Number):[...Array(F).keys()];for(const i of L){frame(i);await send(String(i).padStart(3,'0'))}
+await fetch('/f/done',{method:'POST',body:'x'});
+</script>

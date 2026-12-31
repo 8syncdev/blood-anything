@@ -10,8 +10,7 @@ priv fn dots(name: str, x: u64, y: u64, count: u64, mut v: web.View<()>) {
     v.el("path", class: name) { v => v.attr("d", "M${x * 10 + 5} ${y * 10 + 5}h${(count - 1) * 10}.01") }
 }
 
-/// Every input of a run as one dot, a row at a time. The two languages come in from opposite sides
-/// and turn into one light dot where they agree. The run stops at input `wrong`, which differed.
+/// Every input of a run as one dot, a row at a time. The run stops at input `wrong`, which differed.
 priv fn plate(name: str, label: str, wrong: u64, mut v: web.View<()>) {
     let rows = (INPUTS + COLUMNS - 1) / COLUMNS
     v.el("svg", class: name, role: "img", label: label) { v =>
@@ -21,12 +20,7 @@ priv fn plate(name: str, label: str, wrong: u64, mut v: web.View<()>) {
             let first = y * COLUMNS
             let left = INPUTS - first
             let n = if left < COLUMNS { left } else { COLUMNS }
-            if first + n <= wrong {
-                v.el("g") { v =>
-                    dots("rust", 0, y, n, mut v)
-                    dots("blood", 0, y, n, mut v)
-                }
-            } else if first > wrong {
+            if first > wrong {
                 dots("untried", 0, y, n, mut v)
             } else {
                 let x = wrong - first
@@ -108,7 +102,25 @@ priv fn page(mut v: web.View<()>) {
                     v.span(class: "count") { _v => () }
                     v.span(class: "blood") { v => v.text("Blood") }
                 }
-                plate("plate run", "2892 dots, all light: both sides agreed on every input.", INPUTS, mut v)
+                v.div(class: "scene") { v =>
+                    // Plays once and stays on its last frame. The still replaces it when motion is reduced.
+                    v.el("video", label: "A drop splits into an orange and a red half. Each half breaks into 2,892 dots, which meet in pairs and turn into one light dot each.") { v =>
+                        v.attr("src", "drop.mp4")
+                        v.attr("poster", "drop-first.webp")
+                        v.attr("width", "960")
+                        v.attr("height", "720")
+                        v.attr("autoplay", "")
+                        v.attr("muted", "")
+                        v.attr("playsinline", "")
+                    }
+                    v.el("img") { v =>
+                        v.attr("src", "drop-last.webp")
+                        v.attr("alt", "2,892 light dots: both sides agreed on every input.")
+                        v.attr("width", "960")
+                        v.attr("height", "720")
+                        v.attr("loading", "lazy")
+                    }
+                }
                 v.el("figcaption") { v => v.text("The example port. Each dot is one input, and Rust and Blood agreed on all 2,892.") }
             }
         }
@@ -236,7 +248,7 @@ priv fn build() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails {
             kind: "meta",
             attrs: [
                 ("http-equiv", "Content-Security-Policy"),
-                ("content", "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"),
+                ("content", "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'"),
             ],
         }],
     }
