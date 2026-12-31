@@ -105,13 +105,18 @@ priv fn page(mut v: web.View<()>) {
                 v.div(class: "scene") { v =>
                     // Plays once and stays on its last frame. The still replaces it when motion is reduced.
                     v.el("video", label: "A drop splits into an orange and a red half. Each half breaks into 2,892 dots, which meet in pairs and turn into one light dot each.") { v =>
-                        v.attr("src", "drop.mp4")
                         v.attr("poster", "drop-first.webp")
                         v.attr("width", "960")
                         v.attr("height", "720")
                         v.attr("autoplay", "")
                         v.attr("muted", "")
                         v.attr("playsinline", "")
+                        // No source fits when motion is reduced, so the file is not fetched.
+                        v.el("source") { v =>
+                            v.attr("src", "drop.mp4")
+                            v.attr("type", "video/mp4")
+                            v.attr("media", "(prefers-reduced-motion: no-preference)")
+                        }
                     }
                     v.el("img") { v =>
                         v.attr("src", "drop-last.webp")
