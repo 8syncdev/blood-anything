@@ -136,6 +136,11 @@ fn call(f: &Function) -> String {
 "#
         );
     }
+    let args = if args.is_empty() {
+        args
+    } else {
+        format!("{args}, ")
+    };
     let cast = match f.ret.ty {
         Ty::Isize | Ty::Usize => format!(".cast::<{}>()", f.ret.ty.abi()),
         _ => String::new(),
@@ -153,7 +158,7 @@ fn call_blood(port: port::Port, room: usize, {decls}) -> (Vec<{ty}>, i32) {{
         // SAFETY: the pointers come from live slices, Blood writes only to `out`, which nothing
         // else refers to, and the trap code is read on the same thread before any other call.
         let (length, code) = unsafe {{
-            ((port.call)({args}, out.as_mut_ptr(){cast}, out.len()), (port.trap_code)())
+            ((port.call)({args}out.as_mut_ptr(){cast}, out.len()), (port.trap_code)())
         }};
         if code != 0 {{
             return (Vec::new(), code);
@@ -260,7 +265,7 @@ use std::time::Instant;
 
 {original}
 {loader}
-type Case = ({types},);
+type Case = ({types});
 
 fn hex(text: &str) -> u64 {{
     u64::from_str_radix(text, 16).unwrap()
@@ -282,7 +287,7 @@ fn list_of(values: impl Iterator<Item = u64>) -> String {{
 
 fn parse(line: &str) -> Case {{
     let mut it = line.split(' ');
-{parse}    ({names},)
+{parse}    ({names})
 }}
 
 fn say(line: String) {{
@@ -305,10 +310,10 @@ fn main() {{
     let mut loaded: Vec<Case> = Vec::new();
     for line in std::io::stdin().lock().lines() {{
         let line = line.unwrap();
-        let (command, rest) = line.split_once(' ').unwrap();
+        let (command, rest) = line.split_once(' ').unwrap_or((&line, ""));
         match command {{
             "C" => {{
-                let ({names},) = parse(rest);
+                let ({names}) = parse(rest);
                 let result = std::panic::catch_unwind(|| original::ba_call({refs}));
                 match result {{
                     Err(panic) => {{
@@ -352,12 +357,12 @@ fn main() {{
 fn bench(port: port::Port, cases: &[Case], samples: u64, at_least: u64, budget_ms: u64) {{
     let original: fn({sig}) -> {ret} = black_box(original::ba_call);
     let rust_pass = || {{
-        for ({names},) in cases {{
+        for ({names}) in cases {{
             black_box(original({borrowed}));
         }}
     }};
     let blood_pass = || {{
-        for ({names},) in cases {{
+        for ({names}) in cases {{
             black_box(call_blood(port, {room}{borrowed}));
         }}
     }};
@@ -402,8 +407,11 @@ fn bench(port: port::Port, cases: &[Case], samples: u64, at_least: u64, budget_m
 "#,
         original = original(f),
         loader = loader(f, export),
-        types = types.join(", "),
-        names = names.join(", "),
+        types = types.iter().map(|ty| format!("{ty},")).collect::<String>(),
+        names = names
+            .iter()
+            .map(|name| format!("{name},"))
+            .collect::<String>(),
         ret = f.ret.owned(),
         call = call(f),
         shown = match f.ret.slice {

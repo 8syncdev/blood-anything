@@ -108,6 +108,32 @@ fn help_and_version_succeed_and_unknown_arguments_exit_2() {
 }
 
 #[test]
+fn parameterless_table_is_compared_and_a_wrong_port_is_refused() {
+    let dir = fresh("table");
+    fs::write(
+        dir.join("table.rs"),
+        "pub fn table() -> Vec<u32> { vec![42] }\n",
+    )
+    .unwrap();
+    let new = run(
+        &dir,
+        &["new", "table", "--from", "table.rs", "--fn", "table"],
+    );
+    assert_eq!(new.code, Some(0), "{}", new.text);
+    edit_port(
+        &dir,
+        "table",
+        "assert false\n    0",
+        "if out.len() > 0 { out[0] = 42 }\n    1",
+    );
+    let gate = run(&dir, &["gate", "table"]);
+    assert_eq!(gate.code, Some(0), "{}", gate.text);
+    assert!(gate.text.contains("check passed: 1 inputs gave the same bits"));
+    edit_port(&dir, "table", "out[0] = 42", "out[0] = 43");
+    refused(&dir, "table", "MISMATCH");
+}
+
+#[test]
 fn off_by_one_is_refused() {
     let dir = example("off_by_one");
     edit_port(
