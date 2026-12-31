@@ -1018,3 +1018,38 @@ pub fn chars(t: &str) -> u32 {
         refused(&dir, name, "Rust returned 1, Blood returned 0");
     }
 }
+
+#[test]
+fn recheck_names_the_broken_port_and_still_checks_the_others() {
+    let dir = example("recheck");
+    let few = ["recheck", "--cases", "50"];
+    let good = run(&dir, &few);
+    assert_eq!(good.code, Some(0), "{}", good.text);
+    assert!(
+        good.text.contains("1 of 1 ports pass with"),
+        "{}",
+        good.text
+    );
+
+    // Sorted before `loudest`, so the run must go on after a failure.
+    let from = dir.join("blood/loudest");
+    let bad = dir.join("blood/a_bad");
+    fs::create_dir_all(&bad).unwrap();
+    for file in ["meta.txt", "original.rs", "package.blood", "port.blood"] {
+        let text = fs::read_to_string(from.join(file)).unwrap();
+        fs::write(
+            bad.join(file),
+            text.replace("namespace loudest", "namespace a_bad"),
+        )
+        .unwrap();
+    }
+    let mixed = run(&dir, &few);
+    assert_eq!(mixed.code, Some(1), "{}", mixed.text);
+    assert!(mixed.text.contains("BROKEN a_bad"), "{}", mixed.text);
+    assert!(
+        mixed.text.contains("1 of 2 ports pass with"),
+        "{}",
+        mixed.text
+    );
+    assert!(!dir.join("blood/loudest/report.json").exists());
+}

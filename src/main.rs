@@ -20,12 +20,14 @@ use run::{Bench, Options};
 const USAGE: &str = "usage: blood-anything <command>
   doctor                                   find Blood, rustc and the C toolchain
   scan [path] [--all]                      list what can be ported, and why the rest cannot
+  scan [path] --report                     the same as counts for an issue, without your names
   new <name> --from <file.rs> --fn <fn>    scaffold blood/<name>/
   check <name>                             compare the port with the Rust original
   bench <name>                             time both
   gate <name>                              check, bench, write blood/<name>/report.json
   wrap <name>                              write the Rust wrapper for a port that passed
-options for check, bench, gate:
+  recheck                                  check every port under blood/, say after a new Blood
+options for check, bench, gate, recheck:
   --seed <n> (1)   --cases <random inputs> (2000)   --timeout-ms <n> (2000)";
 
 fn main() -> ExitCode {
@@ -37,7 +39,7 @@ fn main() -> ExitCode {
     let result = match args[..] {
         ["--help" | "-h"]
         | [
-            "doctor" | "scan" | "new" | "check" | "bench" | "gate" | "wrap",
+            "doctor" | "scan" | "new" | "check" | "bench" | "gate" | "wrap" | "recheck",
             "--help" | "-h",
         ] => {
             println!("{USAGE}");
@@ -50,6 +52,8 @@ fn main() -> ExitCode {
         ["doctor"] => doctor(),
         ["scan"] => scan(".", false),
         ["scan", "--all"] => scan(".", true),
+        ["scan", "--report"] => report("."),
+        ["scan", path, "--report"] | ["scan", "--report", path] => report(path),
         ["scan", path] if !path.starts_with('-') => scan(path, false),
         ["scan", path, "--all"] | ["scan", "--all", path] => scan(path, true),
         ["new", name, "--from", from, "--fn", function]
@@ -60,6 +64,10 @@ fn main() -> ExitCode {
                 "bench" => bench(name, &options),
                 _ => gate(name, &options),
             },
+            None => return usage(),
+        },
+        ["recheck", ref rest @ ..] => match options(rest) {
+            Some(options) => recheck(&options),
             None => return usage(),
         },
         ["wrap", name] => wrap(name),
@@ -106,6 +114,11 @@ fn new(name: &str, from: &str, function: &str) -> Result<(), String> {
 
 fn scan(path: &str, all: bool) -> Result<(), String> {
     scan::Scan::of(path.as_ref())?.print(all);
+    Ok(())
+}
+
+fn report(path: &str) -> Result<(), String> {
+    print!("{}", scan::Scan::of(path.as_ref())?.report());
     Ok(())
 }
 
@@ -201,6 +214,39 @@ fn check_project(project: &Project, out: &str, options: &Options) -> Result<run:
 
 fn check(name: &str, options: &Options) -> Result<(), String> {
     check_project(&Project::open(name)?, "check", options).map(drop)
+}
+
+/// Checks every port again. Reports and wrappers stay as they are: only `gate` may replace them.
+fn recheck(options: &Options) -> Result<(), String> {
+    let blood = version(find_blood()?.as_os_str())?;
+    let mut names = Vec::new();
+    for entry in fs::read_dir("blood").map_err(|e| format!("cannot read blood/: {e}"))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.path().join("meta.txt").is_file() {
+            names.push(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
+    if names.is_empty() {
+        return Err("blood/ holds no ports".into());
+    }
+    names.sort();
+    let mut broken = 0;
+    for name in &names {
+        println!("== {name}");
+        if let Err(e) = check(name, options) {
+            broken += 1;
+            println!("BROKEN {name}: {e}");
+        }
+    }
+    println!(
+        "\n{} of {} ports pass with {blood}",
+        names.len() - broken,
+        names.len()
+    );
+    match broken {
+        0 => Ok(()),
+        n => Err(format!("{n} port(s) broken")),
+    }
 }
 
 fn print_bench(bench: &Bench) {
